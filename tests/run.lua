@@ -172,6 +172,27 @@ equal(T.Search("iron bar")[1], 5)
 equal(T.Search("6")[1], 6)
 equal(#T.Search("["), 0)
 equal(#T.Search("", true), 1)
+
+-- Rows show the game's own item tooltip, with the recorded price below it.
+local row
+for _, region in ipairs(mock.regions) do
+    if region:IsVisible() and region.itemID == 7 and region.UpdateTooltip then row = region end
+end
+mock.tooltips[7] = "Retrieving item information"
+row.scripts.OnEnter(row)
+equal(GameTooltip:GetText(), "Retrieving item information")
+mock.tooltips[7] = "Copper Bar, native tooltip"
+row:UpdateTooltip()
+assert(GameTooltip:IsShown() and GameTooltip.owner == row)
+equal(GameTooltip:GetText(), "Copper Bar, native tooltip")
+equal(#GameTooltip.lines, 3)
+equal(GameTooltip.lines[2], "Market price / unit=" .. T.Widgets.Money(m.items[7].price))
+mock.tooltips[7] = nil -- The client knows nothing about the item.
+row:UpdateTooltip()
+assert(GameTooltip:IsShown() and GameTooltip.owner == row)
+equal(GameTooltip:GetText(), "Copper Bar")
+row.scripts.OnLeave(row)
+assert(not GameTooltip:IsShown())
 mock.click("Grid")
 assert(m.grid)
 mock.click("7D")

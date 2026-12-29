@@ -1,5 +1,5 @@
 -- Narrow test double for the client surfaces the dashboard and LibAHTab use.
-local mock = { regions = {}, now = 1798450000, auctions = {}, items = {}, requests = 0, ready = true }
+local mock = { regions = {}, now = 1798450000, auctions = {}, items = {}, tooltips = {}, requests = 0, ready = true }
 local timers, events = {}, {}
 local widget = {}
 local function create(kind, name, parent, template, layer, level)
@@ -99,12 +99,28 @@ for method in ([[
     SetJustifyV SetAutoFocus SetFontObject SetTextInsets SetMaxLetters SetTexCoord
     SetCursorPosition ClearAllPoints EnableMouseWheel SetAllPoints SetHitRectInsets
     SetDisplayMode HighlightText SetFrameStrata SetFrameLevel SetHighlightTexture
-    RegisterForClicks SetOwner AddLine
+    RegisterForClicks
 ]]):gmatch("%S+") do widget[method] = noop end
 
 CreateFrame = create
 UIParent = create("Frame")
 GameTooltip = create("Frame")
+function GameTooltip:SetOwner(owner)
+    self:Hide()
+    self.owner, self.lines = owner, {}
+end
+function GameTooltip:SetItemByID(id)
+    if not mock.tooltips[id] then
+        self:Hide()
+        self.owner = nil
+        return false
+    end
+    self:SetText(mock.tooltips[id])
+    self:Show()
+    return true
+end
+function GameTooltip:AddLine(text) table.insert(self.lines, text) end
+function GameTooltip:AddDoubleLine(left, right) table.insert(self.lines, left .. "=" .. right) end
 Minimap = create("Minimap", nil, UIParent)
 Minimap:SetSize(180, 180)
 function Minimap:HookScript(key, fn) self:SetScript(key, fn) end

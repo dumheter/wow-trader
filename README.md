@@ -5,7 +5,7 @@ An auction house price tracker for World of Warcraft Forever 1.60.1 (interface 1
 ## In game
 
 1. Visit an auctioneer, open **Trader** and click **Scan market**. The moving gold bar and timer show how long you've waited for the auction list. Once it arrives, the bar shows the count and percentage of auctions read. Keep the auction house open until **Scan complete** appears in green. A first observation draws a point. Later scans connect the points.
-2. Open **Market** and type part of a name or an item ID. Press Enter for the first result or click a row. You can also Shift-click an item while Trader is visible, even before its first listing. The normal chat input keeps priority over item links. Stars toggle items in **Watchlist**.
+2. Open **Market** and type part of a name or an item ID. Press Enter for the first result or click a row. You can also Shift-click an item while Trader is visible, even before its first listing. The normal chat input keeps priority over item links. Stars toggle items in **Watchlist**. Hover a row for the full item tooltip with the latest market price.
 3. Choose a chart number, then an item to put on that chart. **Grid** shows all four charts. Click a chart to select it or double-click to expand it. The mouse wheel pages through the item list.
 4. Click the **coin button** on the lower-right rim of the minimap, or type `/trader` or `/wowtrader`. With the auction house open, this selects the Trader tab. Elsewhere it toggles a movable window with saved prices. Drag the coin around the rim to reposition it. Trader remembers its position across characters and reloads.
 

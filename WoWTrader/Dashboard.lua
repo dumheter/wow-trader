@@ -116,6 +116,24 @@ local function makeSearch(frame)
     box:SetScript("OnEscapePressed", function() setSearch("", false) end)
 end
 
+local function showItem(row)
+    local id = row.itemID
+    local item = T.market.items[id]
+    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    GameTooltip:SetItemByID(id)
+    if not GameTooltip:IsShown() then
+        -- The client hides the tooltip when it has no data for an item.
+        GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+        GameTooltip:SetText(T.Name(id))
+    end
+    if item.seen then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddDoubleLine("Market price / unit", W.Money(item.price), 1, .81, .39, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Last seen", date("%d %b %Y, %H:%M", item.seen), 1, .81, .39, 1, 1, 1)
+    end
+    GameTooltip:Show()
+end
+
 local function makeRow(parent, index)
     local row = W.Button(parent, 1, 34 + (index - 1) * 43, 224, 43, function(self) assign(self.itemID) end)
     local bg = W.Rect(row, 0, 0, 224, 43, W.selected)
@@ -126,17 +144,10 @@ local function makeRow(parent, index)
     local price = W.Label(row, 47, 21, 108, 17, 11, W.dim)
     local change = W.Label(row, 150, 21, 66, 17, 11, W.dim, "RIGHT")
     local star = W.Star(row, 197, 1, 21)
-    row:SetScript("OnEnter", function(self)
-        local item = T.market.items[self.itemID]
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(T.Name(self.itemID))
-        GameTooltip:AddLine("Item #" .. self.itemID)
-        if item.seen then
-            GameTooltip:AddLine("Last seen   " .. date("%d %b %Y, %H:%M", item.seen), 1, 1, 1)
-            GameTooltip:AddLine(W.Money(item.price) .. " per unit", 1, 1, 1)
-        end
-        GameTooltip:Show()
-    end)
+    row:SetScript("OnEnter", showItem)
+    -- GameTooltip calls this on its owner while shown. It fills in item data that
+    -- arrives late, follows page turns and reacts to the compare key.
+    row.UpdateTooltip = showItem
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return function(id, selected)
         row:SetShown(id ~= nil)
