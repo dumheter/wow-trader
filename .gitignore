@@ -1,4 +1,21 @@
 /deploy.toml
+/deploy.toml.*
+/deploy.toml~
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Local game data and logs
+WTF/
+SavedVariables/
+/WoWTrader.lua
+/WoWTrader.lua.bak
+*.log
+
 __pycache__/
 .venv/
 demo*.png
