@@ -1,0 +1,2 @@
+# Copy to deploy.toml. Single quotes keep Windows backslashes literal.
+addons_dir = 'C:\Games\World of Warcraft\_forever_\Interface\AddOns'

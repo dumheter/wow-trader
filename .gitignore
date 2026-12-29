@@ -1,0 +1,10 @@
+/deploy.toml
+__pycache__/
+.venv/
+demo*.png
+demo*.jpg
+demo*.gif
+demo*.webp
+demo*.mp4
+demo*.webm
+demo*.mov

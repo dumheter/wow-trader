@@ -1,0 +1,46 @@
+# WoW Trader
+
+An auction house price tracker for World of Warcraft Forever 1.60.1 (interface 16001). It works alongside Auctionator and runs independently.
+
+## In game
+
+1. Visit an auctioneer, open **Trader** and click **Scan market**. The moving gold bar and timer show how long you've waited for the auction list. Once it arrives, the bar shows the count and percentage of auctions read. Keep the auction house open until **Scan complete** appears in green. A first observation draws a point. Later scans connect the points.
+2. Open **Market** and type part of a name or an item ID. Press Enter for the first result or click a row. You can also Shift-click an item while Trader is visible, even before its first listing. The normal chat input keeps priority over item links. Stars toggle items in **Watchlist**.
+3. Choose a chart number, then an item to put on that chart. **Grid** shows all four charts. Click a chart to select it or double-click to expand it. The mouse wheel pages through the item list.
+4. Click the **coin button** on the lower-right rim of the minimap, or type `/trader` or `/wowtrader`. With the auction house open, this selects the Trader tab. Elsewhere it toggles a movable window with saved prices. Drag the coin around the rim to reposition it. Trader remembers its position across characters and reloads.
+
+The line shows the market price per unit in each scan. This is the first price, counting up from the cheapest, where at least 10% of all listed units are on offer at or below it. A few units dumped far below everyone else don't move it. With ten or fewer units listed, it is simply the cheapest buyout.
+
+The price axis starts at zero, so the height of a move matches its share of the price. Bars count listed units with a buyout. Green and red bars indicate the direction of the price change. Hover for the exact price, quantity and time. The header compares the latest two observations. **Unlisted** means the latest scan has no buyout for that item. Its previous price stays visible.
+
+Use **1D**, **7D** or **30D** to filter by time. **All** includes every retained observation. Trader keeps the past 30 days plus enough older points to keep at least ten per item when available. It prunes on login and on successful scans.
+
+## Data and limits
+
+- Trader uses [Blizzard's full auction snapshot](https://warcraft.wiki.gg/wiki/API%3AC_AuctionHouse.ReplicateItems). Full scans share a 15-minute account cooldown. Trader can use a scan requested by another add-on during the same auction house visit. A scan already on cooldown before login may time out. Try again later.
+- Asking prices can differ from completed sale prices. Trader ignores bid-only listings and groups variants by base item ID. The local search covers items seen in scans or added by item link.
+- The account-wide `WoWTraderDB` SavedVariable keeps each realm and faction separate. History, favorites, chart assignments and the selected time range persist through logout or `/reload`. Trader does not post, buy or cancel auctions.
+
+## Deploy
+
+Use Python 3.11 or newer. From the repository root in PowerShell, create the personal settings file once.
+
+```powershell
+Copy-Item deploy.example.toml deploy.toml
+```
+
+Set `addons_dir` in `deploy.toml` to the absolute path of your existing `Interface\AddOns` directory. Single-quoted TOML strings preserve backslashes. Git ignores the local file. Run the following after changes.
+
+```powershell
+python deploy.py
+```
+
+This copies the contents of `WoWTrader/` to `AddOns\WoWTrader`. It leaves other add-ons and SavedVariables untouched. Start WoW and enable **WoW Trader** in the AddOns list. For Lua-only updates to an already loaded installation use `/reload`.
+
+## Verify
+
+Run `lua tests/run.lua` from the project root using Lua 5.1. The tests load the TOC in order against a mock client and cover the minimap button, UI navigation, item links, scanning, cache updates, interruption, cooldowns and retention. For an in-game check, scan twice at least 15 minutes apart and compare a listed commodity against Blizzard's Buy tab. Close the auction house, drag the coin to a new position, then `/reload` and click it to check the saved graph.
+
+## Libraries
+
+The add-on bundles [LibAHTab and LibStub](https://github.com/TheMouseNest/LibAHTab/tree/2ddbec58c8be37b2cd911bee7512d597e7dfdfe1) to share the auction tab row with other add-ons. LibAHTab uses the [MIT license](WoWTrader/Libs/LICENSE). LibStub is public domain.

@@ -1,0 +1,252 @@
+local mock, T = dofile("tests/wow.lua")
+local m = T.market
+local function equal(actual, expected) assert(actual == expected, tostring(actual) .. " ~= " .. tostring(expected)) end
+
+-- The launcher starts on the lower right. Dragging uses scaled screen coordinates.
+local button = WoWTraderMinimapButton
+assert(button:IsVisible() and button:GetParent() == Minimap)
+assert(button.x > 0 and button.y > 0) -- The mock stores positive y downwards.
+button.scripts.OnEnter(button)
+equal(GameTooltip:GetText(), "WoW Trader")
+mock.cursorX, mock.cursorY = 500 * .75, 400 * .75
+button.scripts.OnDragStart(button)
+button.scripts.OnUpdate(button)
+button.scripts.OnDragStop(button)
+assert(not GameTooltip:IsShown() and not button.scripts.OnUpdate and not WoWTraderFrame)
+assert(math.abs(WoWTraderDB.minimapAngle - math.pi / 2) < .001)
+assert(math.abs(button.x) < .001)
+equal(button.y, -95)
+Minimap:SetSize(220, 220)
+equal(button.y, -115)
+
+local function clickCoin()
+    button.scripts.OnClick(button, "LeftButton")
+end
+clickCoin()
+assert(WoWTraderFrame:IsVisible())
+assert(not mock.find("Button", "Scan market").enabled)
+clickCoin()
+assert(not WoWTraderFrame:IsShown())
+
+-- Standalone, pre-scan watchlist and the normal chat focus guard.
+SlashCmdList.WOWTRADER()
+assert(WoWTraderFrame:IsVisible())
+T.Scan()
+equal(mock.requests, 0)
+mock.focus = {}
+HandleModifiedItemClick("|Hitem:5:0|h[Iron Bar]|h")
+assert(not m.items[5])
+mock.focus = nil
+HandleModifiedItemClick("|Hitem:5:0|h[Iron Bar]|h")
+equal(mock.find("EditBox"):GetText(), "Iron Bar")
+equal(m.slots[1], 5)
+local function star(id)
+    for _, button in ipairs(mock.regions) do
+        if button:IsVisible() and button.kind == "Button" and button.itemID == id and button.w == 21 then
+            button.scripts.OnClick(button)
+            return
+        end
+    end
+    error("Missing favorite button")
+end
+star(5)
+assert(m.favorites[5])
+
+-- Both interaction events may fire. Create a single tab.
+local function open(selectTab)
+    AuctionHouseFrame:Show()
+    mock.fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 1)
+    mock.fire("AUCTION_HOUSE_SHOW")
+    mock.tick()
+    local tab = LibStub("LibAHTab-1-0"):GetButton("WoWTrader")
+    if selectTab then selectTab() else tab.scripts.OnClick() end
+    assert(tab.frameRef:IsVisible())
+end
+local function close()
+    mock.fire("AUCTION_HOUSE_CLOSED")
+    AuctionHouseFrame:Hide()
+end
+open(clickCoin)
+assert(not WoWTraderFrame:IsShown())
+mock.ready = false
+T.Scan()
+equal(mock.requests, 0)
+mock.ready = true
+local scan = mock.find("Button", "Scan market")
+scan.scripts.OnClick()
+T.Scan()
+equal(mock.requests, 1)
+assert(not scan.enabled)
+local progress = mock.find("FontString", "Waiting for the auction house").parent
+local timer = mock.find("FontString", "0:00 elapsed")
+local fill
+for _, region in ipairs(mock.regions) do
+    if region.layer == "ARTWORK" and region.parent.parent == progress then fill = region end
+end
+local track = fill.parent
+local start, width = fill.x, fill.w
+mock.tick(1)
+assert(fill.x > start and fill.x + fill.w <= track.w)
+equal(fill.w, width)
+mock.fire("REPLICATE_ITEM_LIST_UPDATE") -- Still no data
+mock.tick(6)
+equal(timer:GetText(), "0:07 elapsed")
+assert(not m.last and not scan.enabled)
+mock.items[5] = "Iron Bar"
+mock.items[6] = "Dark Iron Bar"
+mock.auctions = {
+    { id = 5, count = 10, buyout = 950 },
+    { id = 5, count = 3, buyout = 300 },
+    { id = 5, count = 1, buyout = 0 },
+    { id = 6, count = 1, buyout = 9900000000 },
+    { id = 7, count = 2, buyout = 600 },
+    { id = 8, count = 0, buyout = 400 },
+}
+mock.fire("REPLICATE_ITEM_LIST_UPDATE")
+mock.fire("REPLICATE_ITEM_LIST_UPDATE")
+equal(m.unique, 3)
+equal(m.items[5].price, 95)
+equal(T.Series(5, 0, mock.now)[1].units, 13)
+equal(T.Series(6, 0, mock.now)[1].price, 9900000000)
+equal(m.items[5].count, 1)
+equal(T.Cooldown(), 900)
+assert(mock.find("FontString", "100%") and mock.find("FontString", "Scan complete   •   3 items"))
+equal(fill.x, 0)
+equal(fill.w, track.w)
+mock.tick(4)
+assert(not progress:IsVisible() and mock.find("FontString", "Next full scan"))
+mock.items[7] = "Copper Bar"
+mock.fire("ITEM_DATA_LOAD_RESULT", 7, true)
+equal(T.Name(7), "Copper Bar")
+T.Scan()
+equal(mock.requests, 1)
+mock.tick(T.Cooldown())
+
+-- Another add-on requests a scan. Cache updates during and after a batch must
+-- not publish the same response twice.
+for i = 7, 1500 do mock.auctions[i] = { id = 5, count = 1, buyout = 91 } end
+C_AuctionHouse.ReplicateItems()
+assert(timer:IsVisible() and timer:GetText() == "0:00 elapsed")
+mock.fire("REPLICATE_ITEM_LIST_UPDATE")
+mock.fire("REPLICATE_ITEM_LIST_UPDATE")
+equal(m.items[5].count, 1)
+assert(mock.find("FontString", "Reading 1,000 / 1,500 auctions") and mock.find("FontString", "66%"))
+equal(fill.x, 0)
+equal(fill.w, track.w * 2 / 3)
+mock.tick()
+equal(m.items[5].count, 2)
+equal(m.items[5].previous, 95)
+equal(m.items[5].price, 91)
+-- The price axis starts at zero and climbs in round steps.
+for _, label in ipairs({ "0c", "25c", "50c", "75c", "1s" }) do mock.find("FontString", label) end
+local line = mock.find("Line")
+assert(math.abs(line.y - 150 * .05) < .001 and math.abs(line.y2 - 150 * .09) < .001)
+mock.tick(900)
+T.Scan()
+mock.fire("REPLICATE_ITEM_LIST_UPDATE")
+close()
+mock.tick()
+assert(not progress:IsVisible() and not T.ScanProgress())
+equal(m.items[5].count, 2)
+mock.tick(900)
+open()
+T.Scan()
+mock.tick(61)
+assert(T.scanMessage:find("No response"))
+assert(not progress:IsVisible() and scan.enabled and mock.find("FontString", T.scanMessage))
+mock.fire("REPLICATE_ITEM_LIST_UPDATE")
+equal(m.items[5].count, 2)
+
+-- Open the same dashboard offline, select a second plot, search, toggle grid.
+close()
+clickCoin()
+assert(WoWTraderFrame:IsVisible() and mock.find("Line"))
+assert(not mock.find("Button", "Scan market").enabled)
+mock.click("2")
+local search = mock.find("EditBox")
+search:SetText("COPPER", true)
+search.scripts.OnEnterPressed(search)
+equal(m.slots[2], 7)
+equal(m.slots[1], 5)
+equal(T.Search("iron bar")[1], 5)
+equal(T.Search("6")[1], 6)
+equal(#T.Search("["), 0)
+equal(#T.Search("", true), 1)
+mock.click("Grid")
+assert(m.grid)
+mock.click("7D")
+equal(m.days, 7)
+mock.click("Watchlist")
+star(5)
+assert(not m.favorites[5])
+mock.click("Market")
+mock.click("Grid")
+assert(not m.grid)
+SlashCmdList.WOWTRADER()
+
+-- A first scan replaces the empty-state prompts, including when returning
+-- to the Trader tab during a wait. An unsuccessful scan restores them.
+local empty = T.OpenMarket({}, "Empty", mock.now)
+open()
+local footer = mock.find("FontString", "No scans yet")
+T.Scan()
+assert(not footer:IsVisible())
+assert(mock.find("FontString", "Scanning the market"))
+assert(mock.find("FontString", "Items will appear here\nwhen the scan finishes."))
+AuctionHouseFrame:SetDisplayMode("Buy")
+mock.tick(3)
+clickCoin()
+equal(timer:GetText(), "0:03 elapsed")
+mock.auctions = { { id = 5, count = 1, buyout = 0 } }
+mock.fire("REPLICATE_ITEM_LIST_UPDATE")
+assert(not empty.last and not progress:IsVisible() and footer:IsVisible())
+assert(mock.find("FontString", "No new buyouts found."))
+assert(mock.find("FontString", "Price history"))
+assert(mock.find("FontString", "Your market is empty.\nVisit an auctioneer to scan."))
+close()
+print("PASS  login, minimap, UI, scan progress, batching, cooldown, cancellation, timeout, cache, watchlist, chart slots")
+
+-- Small stacks below the first significant one do not set the price. These are
+-- real Linen Cloth asks, in shuffled order and with expensive stragglers.
+local function priceOf(asks)
+    local market, snapshot = T.OpenMarket({}, "Price", mock.now), {}
+    for _, ask in ipairs(asks) do T.AddListing(snapshot, 1, ask[2], ask[1] * ask[2], "Linen Cloth") end
+    assert(T.Record(snapshot, mock.now, #asks))
+    return market.items[1].price
+end
+equal(priceOf({
+    { 23, 8819 }, { 17, 52 }, { 31, 4205 }, { 19, 216 }, { 21, 8000 }, { 18, 1000 }, { 20, 47 }, { 22, 1197 },
+    { 24, 5119 }, { 25, 1412 }, { 26, 3 }, { 27, 289 }, { 28, 40 }, { 21, 639 }, { 29, 294 }, { 30, 560 },
+    { 33, 944 }, { 34, 25 }, { 9999, 200 },
+}), 21)
+equal(priceOf({ { 50, 9 }, { 5, 1 } }), 5) -- Exactly 10% is significant.
+equal(priceOf({ { 50, 10 }, { 5, 1 } }), 50)
+equal(priceOf({ { 700, 1 } }), 700)
+print("PASS  market price")
+
+-- Retain all observations in range plus a floor of ten per individual item.
+local DAY = 86400
+local db = {}
+local market = T.OpenMarket(db, "A", mock.now)
+local now = mock.now
+for i = 0, 40 do
+    local snapshot = {}
+    T.AddListing(snapshot, 1, 1, 10 + i, "Dense")
+    if i < 13 then T.AddListing(snapshot, 2, 1, 20 + i, "Sparse") end
+    assert(T.Record(snapshot, now + i * DAY, 2))
+end
+equal(market.items[1].count, 31)
+equal(market.items[2].count, 10)
+equal(T.Widgets.Movement(market.items[2]), "Unlisted")
+equal(T.Series(2, 0, now + 40 * DAY)[1].price, 23)
+equal(#T.Series(2, 7, now + 40 * DAY), 0)
+equal(#T.Series(1, 1, now + 40 * DAY), 2)
+assert(not T.Record({}, now + 99 * DAY, 0))
+T.ToggleFavorite(2)
+market.slots[3] = 2
+assert(not next(T.OpenMarket(db, "B", now).items))
+market = T.OpenMarket(db, "A", now + 100 * DAY)
+equal(market.items[1].count, 10)
+equal(market.items[2].count, 10)
+assert(market.favorites[2] and market.slots[3] == 2)
+print("PASS  retention, sparse listings, realm isolation, persistence")

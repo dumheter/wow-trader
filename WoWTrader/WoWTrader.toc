@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: WoW Trader
+## Notes: Scan buyouts at the Auction House and chart your watchlist anywhere. Type /trader to open.
+## Category: Auctions
+## Version: 0.1.0
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## SavedVariables: WoWTraderDB
+
+Libs\LibStub.lua
+Libs\LibAHTab.lua
+Market.lua
+Scan.lua
+Widgets.lua
+Chart.lua
+Dashboard.lua
+Main.lua
