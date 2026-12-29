@@ -5,11 +5,15 @@ local ui
 
 local function drawCharts()
     local m, now = T.market, GetServerTime()
-    ui.grid:Select(m.grid)
-    ui.large(not m.grid, now)
+    local overview = m.overview == true
+    local grid = m.grid == true and not overview
+    ui.overviewTab:Select(overview)
+    ui.overview(overview, now)
+    ui.grid:Select(grid)
+    ui.large(not grid and not overview, now)
     for i = 1, 4 do
-        ui.slots[i]:Select(i == m.active)
-        ui.charts[i](m.grid == true, now)
+        ui.slots[i]:Select(i == m.active and not overview)
+        ui.charts[i](grid, now)
     end
     for days, button in pairs(ui.ranges) do button:Select(m.days == days) end
 end
@@ -22,7 +26,7 @@ local function drawList()
     ui.next:SetEnabled(ui.page < pages)
     ui.watch:Select(ui.onlyFavorites)
     ui.market:Select(not ui.onlyFavorites)
-    local selected = T.market.slots[T.market.active]
+    local selected = not T.market.overview and T.market.slots[T.market.active]
     for i, draw in ipairs(ui.rows) do
         draw(ui.results[(ui.page - 1) * ROWS + i], selected)
     end
@@ -47,6 +51,7 @@ local function assign(id)
     if not id then return end
     ui.search:ClearFocus()
     T.market.slots[T.market.active] = id
+    T.market.overview = false
     drawCharts()
     drawList()
 end
@@ -54,6 +59,7 @@ end
 function T.SelectSlot(slot, expand)
     ui.search:ClearFocus()
     T.market.active = slot
+    T.market.overview = false
     if expand then T.market.grid = false end
     drawCharts()
     drawList()
@@ -189,16 +195,25 @@ end
 local function makeCharts(frame)
     local bar = W.Frame(frame, 234, 37, 554, 33)
     W.Panel(bar, 554, 33)
-    W.Label(bar, 10, 0, 46, 33, 11, W.dim, "LEFT", "CHART")
+    ui.overviewTab = W.Tab(bar, 3, 3, 76, 27, "Overview", function()
+        T.market.overview = true
+        drawCharts()
+        drawList()
+    end)
+    ui.overview = T.NewOverview(frame, 234, 78)
+    W.Label(bar, 91, 0, 42, 33, 11, W.dim, "LEFT", "CHART")
     for i = 1, 4 do
-        ui.slots[i] = W.Tab(bar, 59 + (i - 1) * 34, 3, 32, 27, i, function() T.SelectSlot(i) end)
+        ui.slots[i] = W.Tab(bar, 135 + (i - 1) * 29, 3, 27, 27, i, function() T.SelectSlot(i) end)
         ui.charts[i] = T.NewChart(frame, 234 + ((i - 1) % 2) * 280, 78 + math.floor((i - 1) / 2) * 189, i)
     end
-    ui.grid = W.Tab(bar, 201, 3, 60, 27, "Grid", function()
-        T.market.grid = not T.market.grid
+    -- Coming from the overview, this shows the grid instead of toggling it.
+    ui.grid = W.Tab(bar, 251, 3, 48, 27, "Grid", function()
+        T.market.grid = T.market.overview or not T.market.grid
+        T.market.overview = false
         drawCharts()
+        drawList()
     end)
-    W.Label(bar, 310, 0, 48, 33, 11, W.dim, "LEFT", "RANGE")
+    W.Label(bar, 316, 0, 44, 33, 11, W.dim, "LEFT", "RANGE")
     for i, days in ipairs({ 1, 7, 30, 0 }) do
         ui.ranges[days] = W.Tab(bar, 363 + (i - 1) * 47, 3, 45, 27, days == 0 and "All" or days .. "D", function()
             T.market.days = days
@@ -276,12 +291,23 @@ function T.UpdateStatus()
     ui.scan:SetText(button)
 end
 
+local function lastScanText()
+    local m = T.market
+    if not m.last then return "No scans yet" end
+    local gap = "    •    "
+    local text = "Last scan   " .. date("%d %b, %H:%M", m.last) .. gap .. W.Number(m.listings) .. " auctions"
+    local _, scan = T.Scans(0, m.last)
+    local previous = scan and scan.previous
+    if not previous then return text .. gap .. W.Number(m.unique) .. " items" end
+    return text .. gap .. "Prices " .. W.Colored(W.Change(scan.index, previous.index))
+        .. gap .. "Market cap " .. W.Colored(W.Change(scan.cap, previous.cap))
+end
+
 function T.Refresh()
     if not ui or not ui.frame:IsVisible() then return end
     local m = T.market
     ui.last:SetShown(m.last ~= nil or not T.ScanProgress())
-    ui.last:SetText(m.last and ("Last scan   %s    •    %s items    •    %s auctions"):format(
-        date("%d %b, %H:%M", m.last), W.Number(m.unique), W.Number(m.listings)) or "No scans yet")
+    ui.last:SetText(lastScanText())
     T.UpdateStatus()
     filter()
     drawCharts()
@@ -302,8 +328,8 @@ function T.Mount(host)
         ui.status = W.Label(frame, 322, 1, 334, 29, 12, W.dim, "RIGHT")
         ui.scan = W.Frame(frame, 666, 1, 122, 29, "Button", "UIPanelButtonTemplate")
         ui.scan:SetScript("OnClick", T.Scan)
-        W.Label(frame, 5, 453, 252, 25, 12, W.gold, "LEFT", GetRealmName() .. "   •   " .. (UnitFactionGroup("player") or "Neutral"))
-        ui.last = W.Label(frame, 260, 453, 523, 25, 12, W.dim, "RIGHT")
+        W.Label(frame, 5, 453, 225, 25, 12, W.gold, "LEFT", GetRealmName() .. "   •   " .. (UnitFactionGroup("player") or "Neutral"))
+        ui.last = W.Label(frame, 234, 453, 549, 25, 12, W.dim, "RIGHT")
         frame:SetScript("OnHide", function() ui.search:ClearFocus() end)
         local elapsed = 0
         frame:SetScript("OnUpdate", function(_, dt)

@@ -8,8 +8,8 @@ local function visiblePoints(series)
     while i <= #series do
         local low, high, j = i, i, i + 1
         while j <= #series and floor(series[j].x) == floor(series[i].x) do
-            if series[j].price < series[low].price then low = j end
-            if series[j].price > series[high].price then high = j end
+            if series[j].value < series[low].value then low = j end
+            if series[j].value > series[high].value then high = j end
             j = j + 1
         end
         for _, k in ipairs({ i, min(low, high), max(low, high), j - 1 }) do
@@ -39,43 +39,59 @@ local function move(t, parent, x, y)
 end
 
 local function axis(price)
+    if price >= 10000000000 then return ("%gMg"):format(price / 10000000000) end
     if price >= 10000000 then return ("%gkg"):format(price / 10000000) end
     if price >= 10000 then return ("%gg"):format(price / 10000) end
     if price >= 100 then return ("%gs"):format(price / 100) end
     return price .. "c"
 end
 
--- Smallest round step, in whole copper, that fits the price above a zero baseline.
-local function axisStep(high, divisions)
-    local target, unit = high * 1.05 / divisions, 1
+-- Smallest round, whole step that fits the values with zero on a grid line.
+-- Returns the step and the bottom of the axis.
+local function axisStep(low, high, divisions)
+    local target, unit = (high - low) * 1.05 / divisions, 1
     while unit * 10 < target do unit = unit * 10 end
-    for _, n in ipairs({ 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 }) do
-        local step = n * unit
-        if step >= target and step == floor(step) then return step end
+    while true do
+        for _, n in ipairs({ 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 }) do
+            local step = n * unit
+            local bottom = floor(low / step) * step
+            if step >= target and step == floor(step) and bottom + divisions * step >= high then
+                return step, bottom
+            end
+        end
+        unit = unit * 10
     end
 end
 
-local function makePlot(parent, small)
-    local width, height = small and 209 or 454, small and 70 or 150
-    local depth = small and 19 or 41
-    local frame = W.Frame(parent, small and 12 or 18, small and 66 or 87, width, height + depth)
-    local divisions = small and 2 or 4
-    local grid = {}
-    for i = 0, divisions do
-        local y = i * height / divisions
-        W.Rect(frame, 0, y, width, 1, W.rule)
+local function itemTooltip(point)
+    GameTooltip:AddDoubleLine("Market price", W.Money(point.value), 1, 1, 1, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Listed", W.Number(point.units), 1, 1, 1, 1, 1, 1)
+end
+
+-- "depth" is the strip for quantity bars below the line. Without it there are none.
+local SMALL = { x = 12, y = 66, width = 209, height = 70, depth = 19, rows = 2, columns = 2, small = true }
+local LARGE = { x = 18, y = 87, width = 454, height = 150, depth = 41, rows = 4, columns = 4 }
+
+local function makePlot(parent, layout, axisText, tooltip)
+    local width, height, depth, small = layout.width, layout.height, layout.depth, layout.small
+    local rows, columns = layout.rows, layout.columns
+    local frame = W.Frame(parent, layout.x, layout.y, width, height + depth)
+    local grid, rules = {}, {}
+    for i = 0, rows do
+        local y = i * height / rows
+        rules[i] = W.Rect(frame, 0, y, width, 1, W.rule)
         grid[i] = W.Label(frame, width + 2, y - 9, small and 44 or 65, 18, small and 10 or 11, W.dim, "RIGHT")
     end
     local dates = {}
-    for i = 0, divisions do
-        local x = i * width / divisions
+    for i = 0, columns do
+        local x = i * width / columns
         W.Rect(frame, x, 0, 1, height + depth, { .16, .22, .25, .6 })
-        local align = i == 0 and "LEFT" or i == divisions and "RIGHT" or "CENTER"
-        local offset = i == 0 and 0 or i == divisions and 72 or 36
+        local align = i == 0 and "LEFT" or i == columns and "RIGHT" or "CENTER"
+        local offset = i == 0 and 0 or i == columns and 72 or 36
         dates[i] = W.Label(frame, x - offset, height + depth + 2, 72, 18, small and 10 or 11, W.dim, align)
     end
-    if not small then
-        W.Label(frame, width + 5, height + 13, 61, 20, 10, W.dim, "RIGHT", "LISTED")
+    if not small and depth > 0 then
+        W.Label(frame, width + 5, height + max(5, depth - 28), 61, 20, 10, W.dim, "RIGHT", "LISTED")
     end
     local lines, bars = {}, {}
     local dot = W.Rect(frame, 0, 0, 7, 7, W.gold, "OVERLAY")
@@ -107,24 +123,27 @@ local function makePlot(parent, small)
         marker:Show()
         GameTooltip:SetOwner(frame, "ANCHOR_CURSOR")
         GameTooltip:SetText(date("%d %b %Y   %H:%M", point.time))
-        GameTooltip:AddDoubleLine("Market price", W.Money(point.price), 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Listed", W.Number(point.units), 1, 1, 1, 1, 1, 1)
+        tooltip(point)
         GameTooltip:Show()
     end)
 
-    return function(points, high, peak)
+    return function(points, low, high, peak)
         clearHover()
         series = points
         frame:SetShown(#series > 0)
         if #series == 0 then return end
         local first, last = series[1], series[#series]
         local span = last.time - first.time
-        local step = axisStep(high, divisions)
-        local top = step * divisions
-        local fmt = span < 86400 and "%H:%M" or (span < divisions * 86400 and "%d %H:%M" or "%d %b")
-        for i = 0, divisions do
-            local f = i / divisions
-            grid[i]:SetText(axis(top - i * step))
+        local step, bottom = axisStep(low, high, rows)
+        local top = bottom + step * rows
+        local fmt = span < 86400 and "%H:%M" or (span < columns * 86400 and "%d %H:%M" or "%d %b")
+        for i = 0, rows do
+            local value = top - i * step
+            grid[i]:SetText(axisText(value))
+            rules[i]:SetColorTexture(unpack(bottom < 0 and value == 0 and W.bronze or W.rule))
+        end
+        for i = 0, columns do
+            local f = i / columns
             local stamp = date(fmt, floor(first.time + f * span))
             if span == 0 and f ~= .5 then stamp = "" end
             dates[i]:SetText(stamp)
@@ -132,25 +151,27 @@ local function makePlot(parent, small)
         hint:SetShown(#series == 1)
         for _, p in ipairs(series) do
             p.x = span == 0 and width / 2 or width * (p.time - first.time) / span
-            p.y = height * (1 - p.price / top)
+            p.y = height * (top - p.value) / (top - bottom)
         end
 
-        local color = last.price >= first.price and W.green or W.red
+        local color = last.value >= first.value and W.green or W.red
         local shown = visiblePoints(series)
         local barWidth = min(small and 7 or 13, max(1, width / #shown * .58))
         for i, p in ipairs(shown) do
             local prev = shown[i - 1]
-            local h = max(1, (depth - 7) * p.units / peak)
-            local bar = bars[i] or W.Rect(frame, 0, 0, 1, 1, W.rule, "BORDER")
-            bars[i] = bar
-            move(bar, frame, p.x - barWidth / 2, height + depth - h)
-            bar:SetSize(barWidth, h)
-            if prev and p.price < prev.price then
-                bar:SetColorTexture(.69, .31, .29, .75)
-            else
-                bar:SetColorTexture(.17, .57, .51, .75)
+            if depth > 0 then
+                local h = max(1, (depth - 7) * p.units / peak)
+                local bar = bars[i] or W.Rect(frame, 0, 0, 1, 1, W.rule, "BORDER")
+                bars[i] = bar
+                move(bar, frame, p.x - barWidth / 2, height + depth - h)
+                bar:SetSize(barWidth, h)
+                if prev and p.value < prev.value then
+                    bar:SetColorTexture(.69, .31, .29, .75)
+                else
+                    bar:SetColorTexture(.17, .57, .51, .75)
+                end
+                bar:Show()
             end
-            bar:Show()
             if prev then
                 local line = lines[i - 1] or frame:CreateLine(nil, "ARTWORK")
                 lines[i - 1] = line
@@ -210,7 +231,7 @@ function T.NewChart(parent, x, y, slot)
         note = W.Label(body, 67, 34, 250, 19, 12, W.dim)
         setStats = stats(body)
     end
-    local plot = makePlot(card, small)
+    local plot = makePlot(card, small and SMALL or LARGE, axis, itemTooltip)
     local missing = W.Label(card, 5, h / 2, w - 10, 23, 12, W.dim, "CENTER")
 
     return function(visible, now)
@@ -253,15 +274,116 @@ function T.NewChart(parent, x, y, slot)
         local points = T.Series(id, m.days, now)
         local low, high, peak
         for _, p in ipairs(points) do
-            low = min(low or p.price, p.price)
-            high = max(high or p.price, p.price)
+            low = min(low or p.value, p.value)
+            high = max(high or p.value, p.value)
             peak = max(peak or p.units, p.units)
         end
-        plot(points, high, peak)
+        plot(points, 0, high, peak)
         if setStats then setStats(points, low, high) end
         if #points == 0 then
             missing:SetText(item.price and "No scans in range. Select All." or "Waiting for a scan with this item.")
             missing:Show()
+        end
+    end
+end
+
+local function changeLine(label, now, base)
+    local text, color = W.Change(now, base)
+    GameTooltip:AddDoubleLine(label, text, .63, .72, .76, unpack(color))
+end
+
+-- Compare the scan under the cursor with its neighbor and with today.
+local function scanTooltip(point)
+    local scan, latest = point.scan, point.latest
+    local previous = scan.previous
+    GameTooltip:AddDoubleLine("Market cap", W.Gold(scan.cap), 1, .81, .39, 1, 1, 1)
+    if previous then changeLine("vs previous scan", scan.cap, previous.cap) end
+    if scan ~= latest then changeLine("From here to latest scan", latest.cap, scan.cap) end
+    GameTooltip:AddDoubleLine("Listed units", W.Number(scan.units), .63, .72, .76, 1, 1, 1)
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Prices", 1, .81, .39)
+    if previous then changeLine("vs previous scan", scan.index, previous.index) end
+    if scan ~= latest then changeLine("From here to latest scan", latest.index, scan.index) end
+    if previous then
+        GameTooltip:AddDoubleLine("Items up / down", W.Number(scan.up) .. " / " .. W.Number(scan.down),
+            .63, .72, .76, 1, 1, 1)
+    end
+end
+
+local function percentAxis(tenths)
+    return tenths == 0 and "0%" or ("%+g%%"):format(tenths / 10)
+end
+
+local function overviewCard(parent, y, title, depth, axisText)
+    local card = W.Frame(parent, 0, y, 554, 183)
+    W.Panel(card, 554, 183, W.rule)
+    W.Rect(card, 1, 1, 552, 50, W.slate)
+    W.Label(card, 14, 4, 200, 24, 15, W.gold, "LEFT", title)
+    local note = W.Label(card, 14, 27, 200, 18, 12, W.dim)
+    local value = W.Label(card, 214, 3, 326, 25, 19, W.text, "RIGHT")
+    local detail = W.Label(card, 214, 27, 326, 18, 12, W.dim, "RIGHT")
+    local plot = makePlot(card, {
+        x = 18, y = 62, width = 454, height = 95 - depth, depth = depth, rows = 4, columns = 4,
+    }, axisText, scanTooltip)
+    local missing = W.Label(card, 5, 100, 544, 23, 12, W.dim, "CENTER")
+    return { note = note, value = value, detail = detail, plot = plot, missing = missing }
+end
+
+-- Prices and market cap share a time axis but not a scale. The cap mostly follows
+-- how much is listed, so the average price change needs a chart of its own.
+function T.NewOverview(parent, x, y)
+    local frame = W.Frame(parent, x, y, 554, 372)
+    local prices = overviewCard(frame, 0, "Average prices", 0, percentAxis)
+    local cap = overviewCard(frame, 189, "Market cap", 19, axis)
+
+    local function since(first, latest, field)
+        if not first or first == latest or first == latest.previous then return "" end
+        local text, color = W.Change(latest[field], first[field])
+        return "   •   " .. W.Colored(text, color) .. " since " .. date("%d %b, %H:%M", first.time)
+    end
+
+    return function(visible, now)
+        frame:SetShown(visible)
+        if not visible then return end
+        local scans, latest = T.Scans(T.market.days, now)
+        local first, previous = scans[1], latest and latest.previous
+
+        local priceText, priceColor, capChange = "—", W.dim, "First scan recorded"
+        if previous then
+            priceText, priceColor = W.Change(latest.index, previous.index)
+            capChange = W.Colored(W.Change(latest.cap, previous.cap)) .. " vs previous scan"
+        end
+        prices.value:SetText(priceText)
+        prices.value:SetTextColor(unpack(priceColor))
+        prices.note:SetText(previous and (W.Number(latest.up) .. " items up   •   " .. W.Number(latest.down) .. " down") or "")
+        prices.detail:SetText(previous and ("vs previous scan" .. since(first, latest, "index")) or "")
+        cap.value:SetText(latest and W.Gold(latest.cap) or "—")
+        cap.note:SetText(latest and (W.Number(latest.units) .. " units listed") or "")
+        cap.detail:SetText(latest and (capChange .. since(first, latest, "cap")) or "")
+
+        -- Prices are plotted in tenths of a percent from the first scan in range.
+        -- The axis covers at least 1% each way, so tiny moves look tiny.
+        local pricePoints, capPoints = {}, {}
+        local low, high, capHigh, peak = -10, 10, 0, 0
+        for i, scan in ipairs(scans) do
+            local change = 1000 * (scan.index / first.index - 1)
+            pricePoints[i] = { time = scan.time, value = change, scan = scan, latest = latest }
+            capPoints[i] = { time = scan.time, value = scan.cap, units = scan.units, scan = scan, latest = latest }
+            low, high = min(low, change), max(high, change)
+            capHigh, peak = max(capHigh, scan.cap), max(peak, scan.units)
+        end
+        prices.plot(pricePoints, low, high)
+        cap.plot(capPoints, 0, capHigh, peak)
+
+        local message = "Scan at the auction house to start tracking the market."
+        if latest then
+            message = "No scans in range. Select All."
+        elseif T.ScanProgress() then
+            message = "Keep the auction house open while prices load."
+        end
+        for _, card in ipairs({ prices, cap }) do
+            card.missing:SetText(message)
+            card.missing:SetShown(#scans == 0)
         end
     end
 end

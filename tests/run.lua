@@ -107,7 +107,7 @@ mock.fire("REPLICATE_ITEM_LIST_UPDATE")
 equal(m.unique, 3)
 equal(m.items[5].price, 95)
 equal(T.Series(5, 0, mock.now)[1].units, 13)
-equal(T.Series(6, 0, mock.now)[1].price, 9900000000)
+equal(T.Series(6, 0, mock.now)[1].value, 9900000000)
 equal(m.items[5].count, 1)
 equal(T.Cooldown(), 900)
 assert(mock.find("FontString", "100%") and mock.find("FontString", "Scan complete   •   3 items"))
@@ -245,6 +245,86 @@ equal(priceOf({ { 50, 10 }, { 5, 1 } }), 50)
 equal(priceOf({ { 700, 1 } }), 700)
 print("PASS  market price")
 
+-- The market index and cap follow whole scans.
+local function scanItems(items, time)
+    local snapshot = {}
+    for id, item in pairs(items) do T.AddListing(snapshot, id, item[2], item[1] * item[2], "Item " .. id) end
+    assert(T.Record(snapshot, time, #items))
+end
+local function near(actual, expected) assert(math.abs(actual - expected) < .001, actual .. " ~= " .. expected) end
+local saved = {}
+local whole = T.OpenMarket(saved, "Index", mock.now)
+local start = mock.now
+equal(select("#", T.Scans(0, start)), 2)
+scanItems({ { 100, 10 }, { 1000, 5 } }, start)
+scanItems({ { 200, 40 }, { 1000, 5 } }, start + 3600) -- One of two items doubles.
+scanItems({ [2] = { 500, 1 } }, start + 7200) -- The other halves. The first is unlisted.
+scanItems({ { 100, 10 }, { 1000, 5 }, { 7, 3 } }, start + 90000) -- Back to the start, plus a new item.
+local scans, latest = T.Scans(0, start + 90000)
+equal(#scans, 4)
+equal(scans[1].cap, 6000)
+equal(scans[2].cap, 13000)
+equal(scans[2].units, 45)
+equal(scans[1].previous, nil)
+equal(scans[2].previous, scans[1])
+near(scans[1].index, 100)
+near(scans[2].index, 100 * math.sqrt(2))
+near(scans[3].index, 100)
+near(scans[4].index, 100)
+equal(scans[2].up .. "/" .. scans[2].down, "1/0")
+equal(scans[4].up .. "/" .. scans[4].down, "1/1")
+local recent, last = T.Scans(1, start + 90000)
+equal(#recent, 3)
+equal(last.time, latest.time)
+
+-- Saved data from before scan totals existed gives the same history.
+local recorded, index, known = whole.scans, whole.index, whole.known
+whole.scans, whole.index, whole.known = nil, nil, nil
+T.OpenMarket(saved, "Index", start + 90000)
+equal(whole.scans, recorded)
+near(whole.index, index)
+equal(whole.known, known)
+equal(known, 3)
+
+-- The overview shares the range buttons and hands over to the item charts.
+SlashCmdList.WOWTRADER()
+mock.now = start + 90000
+mock.click("Overview")
+assert(whole.overview and mock.find("FontString", "Average prices") and mock.find("FontString", "Market cap"))
+assert(mock.find("FontString", "18 units listed") and mock.find("FontString", "1 items up   •   1 down"))
+equal(T.Widgets.Gold(11803811612), "1,180,381|cffffd065g|r")
+for _, text in ipairs({ "0%", "+45%" }) do mock.find("FontString", text) end
+local plot = mock.find("FontString", "+45%").parent
+plot.IsMouseOver = function() return true end
+plot.GetEffectiveScale, plot.GetLeft = function() return 1 end, function() return 0 end
+mock.cursorX = 454 * 3600 / 90000
+plot.parent.scripts.OnUpdate(plot.parent)
+local tip = table.concat(GameTooltip.lines, "\n")
+assert(tip:find("Market cap=1|cffffd065g|r 30|cffc0d0e0s|r\nvs previous scan=+116.7%\n", 1, true), tip)
+assert(tip:find("From here to latest scan=-53.7%", 1, true), tip)
+assert(tip:find("Prices\nvs previous scan=+41.4%\nFrom here to latest scan=-29.3%\nItems up / down=1 / 0", 1, true), tip)
+plot.IsMouseOver = nil
+mock.click("Item 2")
+assert(not whole.overview and whole.slots[1] == 2)
+mock.click("Overview")
+mock.click("Grid")
+assert(whole.grid and not whole.overview)
+mock.click("Overview")
+mock.click("Grid")
+assert(whole.grid and not whole.overview)
+mock.click("Overview")
+mock.click("3")
+assert(whole.active == 3 and not whole.overview)
+mock.click("Overview")
+mock.now = start + 5 * 86400
+mock.click("1D")
+assert(mock.find("FontString", "No scans in range. Select All."))
+T.OpenMarket({}, "Empty", mock.now).overview = true
+T.Refresh()
+assert(mock.find("FontString", "Scan at the auction house to start tracking the market."))
+SlashCmdList.WOWTRADER()
+print("PASS  market index, market cap, backfill, overview")
+
 -- Retain all observations in range plus a floor of ten per individual item.
 local DAY = 86400
 local db = {}
@@ -258,8 +338,9 @@ for i = 0, 40 do
 end
 equal(market.items[1].count, 31)
 equal(market.items[2].count, 10)
+equal(#T.Scans(0, now + 40 * DAY), 41) -- Scan totals outlive the item prices.
 equal(T.Widgets.Movement(market.items[2]), "Unlisted")
-equal(T.Series(2, 0, now + 40 * DAY)[1].price, 23)
+equal(T.Series(2, 0, now + 40 * DAY)[1].value, 23)
 equal(#T.Series(2, 7, now + 40 * DAY), 0)
 equal(#T.Series(1, 1, now + 40 * DAY), 2)
 assert(not T.Record({}, now + 99 * DAY, 0))

@@ -115,15 +115,31 @@ function W.Money(copper)
     return table.concat(parts, " ")
 end
 
+-- Whole gold, for totals where silver and copper are noise.
+function W.Gold(copper)
+    if copper < 1000000 then return W.Money(copper) end
+    return W.Number(math.floor(copper / 10000 + .5)) .. "|cffffd065g|r"
+end
+
+function W.Change(now, base)
+    local percent = 100 * (now - base) / base
+    if math.abs(percent) < .05 then return "0.0%", W.dim end
+    return ("%+.1f%%"):format(percent), percent > 0 and W.green or W.red
+end
+
+function W.Colored(text, color)
+    return ("|cff%02x%02x%02x%s|r"):format(color[1] * 255, color[2] * 255, color[3] * 255, text)
+end
+
 function W.Movement(item, detail)
     local price, base = item.price, item.previous
     if price and item.seen < T.market.last then
         return detail and "Unlisted in last scan" or "Unlisted", W.dim
     end
     if not price or not base then return "—", W.dim end
-    local text = price == base and "0.0%" or ("%+.1f%%"):format(100 * (price - base) / base)
+    local text, color = W.Change(price, base)
     if detail then text = text .. "  vs previous price" end
-    return text, price == base and W.dim or (price > base and W.green or W.red)
+    return text, color
 end
 
 function W.Number(n)

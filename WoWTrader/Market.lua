@@ -18,6 +18,65 @@ local function prune(item, now)
     if start > 1 then item.history = item.history:sub(start) end
 end
 
+-- Add one item to the totals of a scan. An item that was missing for a while is
+-- compared with its last known price.
+local function tally(total, price, units, lastPrice)
+    total.cap = total.cap + price * units
+    total.units = total.units + units
+    if not lastPrice then
+        total.new = total.new + 1
+        return
+    end
+    total.change = total.change + math.log(price / lastPrice)
+    if price > lastPrice then total.up = total.up + 1 end
+    if price < lastPrice then total.down = total.down + 1 end
+end
+
+local function newTotal()
+    return { cap = 0, units = 0, change = 0, new = 0, up = 0, down = 0 }
+end
+
+-- The price index is a geometric mean over every known item, each counting the
+-- same, with unlisted items unchanged. Prices that move and return then bring the
+-- index back too. Weighting by listed value looks tempting, but supply changes with
+-- the time of day and makes such an index drift down several percent per day.
+--
+-- Scans are one string of "timestamp,market cap,units,price index,up,down;".
+-- They are small enough to keep forever.
+local function addScan(market, now, total)
+    if market.known > 0 then
+        market.index = market.index * math.exp(total.change / market.known)
+    end
+    market.known = market.known + total.new
+    market.scans = market.scans .. string.format("%d,%.0f,%.0f,%.6f,%d,%d;",
+        now, total.cap, total.units, market.index, total.up, total.down)
+end
+
+-- Rebuild the totals of scans made before Trader recorded them. Only some items
+-- keep points older than the retention period, so those scans are left out.
+local function backfill(market, now)
+    market.scans, market.index, market.known = "", 100, 0
+    local totals, stamps = {}, {}
+    for _, item in pairs(market.items) do
+        local lastPrice
+        for stamp, price, units in item.history:gmatch("(%d+),(%d+),(%d+);") do
+            stamp, price = tonumber(stamp), tonumber(price)
+            if stamp >= now - 30 * DAY then
+                if not totals[stamp] then
+                    totals[stamp] = newTotal()
+                    stamps[#stamps + 1] = stamp
+                end
+                tally(totals[stamp], price, tonumber(units), lastPrice)
+            elseif not lastPrice then
+                market.known = market.known + 1
+            end
+            lastPrice = price
+        end
+    end
+    table.sort(stamps)
+    for _, stamp in ipairs(stamps) do addScan(market, stamp, totals[stamp]) end
+end
+
 function T.OpenMarket(db, key, now)
     db.markets = db.markets or {}
     local market = db.markets[key] or {
@@ -25,6 +84,7 @@ function T.OpenMarket(db, key, now)
     }
     db.markets[key] = market
     for _, item in pairs(market.items) do prune(item, now) end
+    if not market.scans then backfill(market, now) end
     T.db, T.market = db, market
     return market
 end
@@ -75,10 +135,11 @@ function T.Record(snapshot, now, listings)
     local market = T.market
     if not next(snapshot) or (market.last and market.last >= now) then return false end
 
-    local first, most, unique = nil, 0, 0
+    local first, most, unique, total = nil, 0, 0, newTotal()
     for id, quote in pairs(snapshot) do
         local item = T.Remember(id, quote.name, quote.icon)
         local price = marketPrice(quote)
+        tally(total, price, quote.units, item.price)
         item.history = item.history .. string.format("%d,%.0f,%d;", now, price, quote.units)
         item.count = item.count + 1
         item.previous, item.price, item.seen = item.price, price, now
@@ -86,18 +147,40 @@ function T.Record(snapshot, now, listings)
         if quote.units > most then first, most = id, quote.units end
     end
     for _, item in pairs(market.items) do prune(item, now) end
+    addScan(market, now, total)
     market.last, market.listings, market.unique = now, listings, unique
     if not next(market.slots) then market.slots[1] = first end
     return true
 end
 
+local function cutoffFor(days, now)
+    return days == 0 and 0 or now - days * DAY
+end
+
+-- The scans in range, and the latest scan regardless of range. Each scan knows
+-- the one before it.
+function T.Scans(days, now)
+    local result, previous = {}, nil
+    local cutoff = cutoffFor(days, now)
+    for stamp, cap, units, index, up, down in
+        T.market.scans:gmatch("(%d+),(%d+),(%d+),([%d.]+),(%d+),(%d+);") do
+        local scan = {
+            time = tonumber(stamp), cap = tonumber(cap), units = tonumber(units),
+            index = tonumber(index), up = tonumber(up), down = tonumber(down), previous = previous,
+        }
+        if scan.time >= cutoff then result[#result + 1] = scan end
+        previous = scan
+    end
+    return result, previous
+end
+
 function T.Series(id, days, now)
     local result = {}
-    local cutoff = days == 0 and 0 or now - days * DAY
+    local cutoff = cutoffFor(days, now)
     for stamp, price, units in T.market.items[id].history:gmatch("(%d+),(%d+),(%d+);") do
         stamp = tonumber(stamp)
         if stamp >= cutoff then
-            result[#result + 1] = { time = stamp, price = tonumber(price), units = tonumber(units) }
+            result[#result + 1] = { time = stamp, value = tonumber(price), units = tonumber(units) }
         end
     end
     return result
