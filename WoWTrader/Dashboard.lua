@@ -213,9 +213,9 @@ local function makeCharts(frame)
         drawCharts()
         drawList()
     end)
-    W.Label(bar, 316, 0, 44, 33, 11, W.dim, "LEFT", "RANGE")
-    for i, days in ipairs({ 1, 7, 30, 0 }) do
-        ui.ranges[days] = W.Tab(bar, 363 + (i - 1) * 47, 3, 45, 27, days == 0 and "All" or days .. "D", function()
+    for i, days in ipairs({ 1, 7, 30, 90, 365, 0 }) do
+        local text = days == 0 and "All" or days == 365 and "1Y" or days .. "D"
+        ui.ranges[days] = W.Tab(bar, 311 + (i - 1) * 40, 3, 38, 27, text, function()
             T.market.days = days
             drawCharts()
         end)

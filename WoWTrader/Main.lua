@@ -134,7 +134,8 @@ events:SetScript("OnEvent", function(self, event, ...)
     if event == "PLAYER_LOGIN" then
         WoWTraderDB = WoWTraderDB or {}
         local key = GetRealmID() .. ":" .. (UnitFactionGroup("player") or "Neutral")
-        T.OpenMarket(WoWTraderDB, key, GetServerTime())
+        local now = GetServerTime()
+        T.Thin(T.OpenMarket(WoWTraderDB, key, now), now)
         SLASH_WOWTRADER1 = "/trader"
         SLASH_WOWTRADER2 = "/wowtrader"
         SlashCmdList.WOWTRADER = toggle

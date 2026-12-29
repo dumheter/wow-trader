@@ -139,6 +139,9 @@ GetRealmName = function() return "Stonewatch" end
 UnitFactionGroup = function() return "Alliance" end
 GetServerTime = function() return mock.now end
 GetTime = function() return mock.now end
+-- Every reading uses up a frame budget, so background work takes a step per tick.
+local clock = 0
+debugprofilestop = function() clock = clock + 100 return clock end
 GetCurrentKeyBoardFocus = function() return mock.focus end
 IsShiftKeyDown = function() return true end
 InCombatLockdown = function() return false end

@@ -191,7 +191,7 @@ end
 local function stats(parent)
     local values = {}
     W.Rect(parent, 1, 315, 552, 1, W.rule)
-    for i, label in ipairs({ "RANGE LOW", "RANGE HIGH", "LISTED UNITS", "SCANS" }) do
+    for i, label in ipairs({ "RANGE LOW", "RANGE HIGH", "LISTED UNITS", "DATA POINTS" }) do
         local x = 16 + (i - 1) * 138
         if i > 1 then W.Rect(parent, x - 12, 326, 1, 32, W.rule) end
         W.Label(parent, x, 321, 110, 17, 10, W.dim, "LEFT", label)

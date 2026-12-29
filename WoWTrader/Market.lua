@@ -1,5 +1,7 @@
 local _, T = ...
 local DAY = 86400
+local WEEK = 7 * DAY
+local FRAME_BUDGET = 4 -- Milliseconds.
 -- A price counts once this share of all listed units is on offer at or below it.
 local SIGNIFICANT = .1
 local SEARCH_LOWER = strlower or string.lower
@@ -7,11 +9,61 @@ local SEARCH_LOWER = strlower or string.lower
 -- Each item has a chronological string of "timestamp,unit copper,listed units;".
 -- A single string keeps large SavedVariables files from growing three table
 -- entries (plus keys and comments) per item per scan.
-local function prune(item, now)
+
+-- Position of the first point at or after a time. A binary search, because reading
+-- every point of every item would take longer as the history grows.
+local function seek(history, time)
+    local low, high = 1, #history + 1
+    while low < high do
+        local after = history:find(";", math.floor((low + high) / 2), true) + 1
+        if after >= high then break end
+        if tonumber(history:match("^%d+", after)) < time then low = after else high = after end
+    end
+    while low < high and tonumber(history:match("^%d+", low)) < time do
+        low = history:find(";", low, true) + 1
+    end
+    return low
+end
+
+local function median(values)
+    table.sort(values)
+    local n = #values
+    return math.floor((values[math.floor((n + 1) / 2)] + values[math.floor(n / 2) + 1]) / 2 + .5)
+end
+
+-- Replace the points from one time up to another with a median point per period.
+-- The point keeps the time of a real scan near the middle of its period.
+local function merge(item, from, to, period)
+    local history = item.history
+    local first = seek(history, from)
+    local last = seek(history, to)
+    if first == last then return end
+    local merged, count = {}, 0
+    local bucket, times, prices, units
+    local function flush()
+        if not bucket then return end
+        count = count + #times
+        merged[#merged + 1] = ("%d,%.0f,%d;"):format(times[math.floor((#times + 1) / 2)], median(prices), median(units))
+    end
+    for time, price, listed in history:sub(first, last - 1):gmatch("(%d+),(%d+),(%d+);") do
+        time = tonumber(time)
+        if math.floor(time / period) ~= bucket then
+            flush()
+            bucket, times, prices, units = math.floor(time / period), {}, {}, {}
+        end
+        times[#times + 1], prices[#prices + 1], units[#units + 1] = time, tonumber(price), tonumber(listed)
+    end
+    flush()
+    if #merged == count then return end
+    item.history = history:sub(1, first - 1) .. table.concat(merged) .. history:sub(last)
+    item.count = item.count - count + #merged
+end
+
+local function expire(item, cutoff)
     local start = 1
     while item.count > 10 do
-        local _, last, timestamp = item.history:find("(%d+),%d+,%d+;", start)
-        if tonumber(timestamp) >= now - 30 * DAY then break end
+        local _, last, time = item.history:find("^(%d+),%d+,%d+;", start)
+        if tonumber(time) >= cutoff then break end
         start = last + 1
         item.count = item.count - 1
     end
@@ -52,8 +104,8 @@ local function addScan(market, now, total)
         now, total.cap, total.units, market.index, total.up, total.down)
 end
 
--- Rebuild the totals of scans made before Trader recorded them. Only some items
--- keep points older than the retention period, so those scans are left out.
+-- Rebuild the totals of scans made before Trader recorded them. Older
+-- points are no longer whole scans, so they are left out.
 local function backfill(market, now)
     market.scans, market.index, market.known = "", 100, 0
     local totals, stamps = {}, {}
@@ -77,13 +129,46 @@ local function backfill(market, now)
     for _, stamp in ipairs(stamps) do addScan(market, stamp, totals[stamp]) end
 end
 
+-- Keep every scan for 30 days, then a point per day up to 90 days, then a point per
+-- week up to a year. Only whole days and weeks are merged. Starts at login and works
+-- for a few milliseconds per frame, so even months of scans never freeze the game.
+-- Merged points stay as they are when merged again, so a logout halfway is harmless.
+function T.Thin(market, now)
+    local function cutoffs(time)
+        return math.floor((time - 30 * DAY) / DAY) * DAY, math.floor((time - 90 * DAY) / WEEK) * WEEK
+    end
+    local daily, weekly = cutoffs(now)
+    local oldDaily, oldWeekly = 0, 0
+    if market.thinned then oldDaily, oldWeekly = cutoffs(market.thinned) end
+    if daily <= oldDaily then return end
+    -- A scan may add items between frames, which would break a running pairs loop.
+    local items, index = {}, 0
+    for _, item in pairs(market.items) do items[#items + 1] = item end
+    local function batch()
+        local stop = debugprofilestop() + FRAME_BUDGET
+        while index < #items do
+            index = index + 1
+            local item = items[index]
+            -- Days first, so that a week always weighs its days equally.
+            merge(item, oldDaily, daily, DAY)
+            if weekly > oldWeekly then merge(item, oldWeekly, weekly, WEEK) end
+            expire(item, now - 365 * DAY)
+            if debugprofilestop() >= stop then
+                C_Timer.After(0, batch)
+                return
+            end
+        end
+        market.thinned = now
+    end
+    batch()
+end
+
 function T.OpenMarket(db, key, now)
     db.markets = db.markets or {}
     local market = db.markets[key] or {
         items = {}, favorites = {}, slots = {}, active = 1, days = 0,
     }
     db.markets[key] = market
-    for _, item in pairs(market.items) do prune(item, now) end
     if not market.scans then backfill(market, now) end
     T.db, T.market = db, market
     return market
@@ -146,7 +231,6 @@ function T.Record(snapshot, now, listings)
         unique = unique + 1
         if quote.units > most then first, most = id, quote.units end
     end
-    for _, item in pairs(market.items) do prune(item, now) end
     addScan(market, now, total)
     market.last, market.listings, market.unique = now, listings, unique
     if not next(market.slots) then market.slots[1] = first end

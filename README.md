@@ -16,7 +16,9 @@ The price axis starts at zero, so the height of a move matches its share of the 
 
 Average prices is the average percentage change across all items Trader knows, with each item counting the same. An item missing from a scan counts as unchanged until it returns. Market cap is each item's market price times its listed units, added up. It follows how much people have listed, which varies with the time of day, so it can rise while prices fall. Compare scans from the same time of day to see a trend.
 
-Use **1D**, **7D** or **30D** to filter by time. **All** includes every retained observation. Trader keeps the past 30 days plus enough older points to keep at least ten per item when available. It prunes on login and on successful scans. The overview totals are small and stay forever. After an update from a version without the overview, Trader rebuilds them from the saved item prices.
+Use **1D**, **7D**, **30D**, **90D** or **1Y** to filter by time. **All** includes every retained point.
+
+Trader keeps every scan for 30 days, then one point per day up to 90 days, then one point per week up to a year. A merged point has the median price and quantity of the scans it replaces. Points older than a year are dropped, except that each item keeps its last ten. This starts at login and runs in the background, a few milliseconds per frame. It cannot be undone. The overview totals are small, so they stay forever with every scan. After an update from a version without the overview, Trader rebuilds them from the saved item prices.
 
 ## Data and limits
 

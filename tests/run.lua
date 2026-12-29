@@ -197,6 +197,10 @@ mock.click("Grid")
 assert(m.grid)
 mock.click("7D")
 equal(m.days, 7)
+mock.click("90D")
+equal(m.days, 90)
+mock.click("1Y")
+equal(m.days, 365)
 mock.click("Watchlist")
 star(5)
 assert(not m.favorites[5])
@@ -325,30 +329,82 @@ assert(mock.find("FontString", "Scan at the auction house to start tracking the 
 SlashCmdList.WOWTRADER()
 print("PASS  market index, market cap, backfill, overview")
 
--- Retain all observations in range plus a floor of ten per individual item.
+-- Keep every scan for 30 days, daily medians to 90 days and weekly ones to a year.
 local DAY = 86400
 local db = {}
-local market = T.OpenMarket(db, "A", mock.now)
-local now = mock.now
-for i = 0, 40 do
-    local snapshot = {}
-    T.AddListing(snapshot, 1, 1, 10 + i, "Dense")
-    if i < 13 then T.AddListing(snapshot, 2, 1, 20 + i, "Sparse") end
-    assert(T.Record(snapshot, now + i * DAY, 2))
+local start = math.floor(mock.now / (7 * DAY)) * 7 * DAY
+local market = T.OpenMarket(db, "A", start)
+local function login(db, now)
+    local market = T.OpenMarket(db, "A", now)
+    T.Thin(market, now)
+    mock.tick()
+    mock.tick()
+    equal(market.thinned, now)
+    return market
 end
-equal(market.items[1].count, 31)
-equal(market.items[2].count, 10)
-equal(#T.Scans(0, now + 40 * DAY), 41) -- Scan totals outlive the item prices.
+local function record(time, dense, sparse)
+    local snapshot = {}
+    T.AddListing(snapshot, 1, dense, dense * dense, "Dense")
+    if sparse then T.AddListing(snapshot, 2, 1, sparse, "Sparse") end
+    assert(T.Record(snapshot, time, 2))
+end
+-- Three scans a day, with an outlier in the evening. Item 2 sells out on day 13.
+for day = 0, 39 do
+    for i, price in ipairs({ 11 + day, 10 + day, 900 }) do
+        record(start + day * DAY + i * 6 * 3600, price, i == 1 and day < 13 and 20 + day or nil)
+    end
+end
+local now = start + 40 * DAY
+equal(market.items[1].count, 120) -- Scans never thin the history.
+local before = market.items[1].history
+login(db, start + 30 * DAY + 3600)
+equal(market.items[1].history, before)
+market = login(db, now)
+equal(market.items[1].count, 10 + 30 * 3)
+local points = T.Series(1, 0, now)
+equal(#points, market.items[1].count)
+equal(points[1].value, 11)
+equal(points[1].units, 11)
+equal(points[1].time, start + 12 * 3600)
+equal(points[10].value, 20)
+equal(points[11].time, start + 10 * DAY + 6 * 3600)
+equal(#T.Series(1, 1, now), 3)
+equal(market.items[2].count, 13)
 equal(T.Widgets.Movement(market.items[2]), "Unlisted")
-equal(T.Series(2, 0, now + 40 * DAY)[1].value, 23)
-equal(#T.Series(2, 7, now + 40 * DAY), 0)
-equal(#T.Series(1, 1, now + 40 * DAY), 2)
-assert(not T.Record({}, now + 99 * DAY, 0))
+
+-- Logging in every day gives the same history as one login after a long break.
+local function copy(value)
+    if type(value) ~= "table" then return value end
+    local result = {}
+    for k, v in pairs(value) do result[k] = copy(v) end
+    return result
+end
+local away = copy(db)
+T.Thin(T.OpenMarket(away, "A", start + 120 * DAY), start + 120 * DAY) -- Log out after the first item.
+equal(away.markets.A.thinned, now)
+away = copy(away)
+mock.tick() -- The abandoned run finishes on the old tables.
+mock.tick()
+login(away, start + 200 * DAY + 8 * 3600)
+for day = 41, 200 do login(db, start + day * DAY + day % 24 * 3600) end
+for id = 1, 2 do
+    equal(market.items[id].history, away.markets.A.items[id].history)
+    equal(market.items[id].count, away.markets.A.items[id].count)
+    equal(#T.Series(id, 0, now), away.markets.A.items[id].count)
+end
+equal(market.items[1].count, 6) -- 40 days touch six weeks.
+equal(T.Series(1, 0, now)[1].value, 14)
+
+-- After a year, only the last ten points of each item remain.
+for week = 30, 45 do record(start + week * 7 * DAY, week) end
+market = login(db, start + 900 * DAY)
+equal(market.items[1].count, 10)
+equal(T.Series(1, 0, now)[1].value, 36)
+equal(#T.Scans(0, now), 136) -- Scan totals are never thinned.
+assert(not T.Record({}, start + 999 * DAY, 0))
 T.ToggleFavorite(2)
 market.slots[3] = 2
 assert(not next(T.OpenMarket(db, "B", now).items))
-market = T.OpenMarket(db, "A", now + 100 * DAY)
-equal(market.items[1].count, 10)
-equal(market.items[2].count, 10)
+market = login(db, start + 1000 * DAY)
 assert(market.favorites[2] and market.slots[3] == 2)
 print("PASS  retention, sparse listings, realm isolation, persistence")
