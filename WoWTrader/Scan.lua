@@ -25,28 +25,38 @@ end
 
 local function finish(message, saved)
     reset()
-    T.market.scanPending = nil
+    T.house.scanPending = nil
     T.scanMessage = message
     T.scanCompletedAt = saved and GetTime()
     refreshScan(saved)
 end
 
+-- Auctioneers belong to the faction whose market they run. The goblins of the
+-- neutral auction house have none.
+local function houseFaction()
+    if not UnitExists("npc") then return end
+    local faction = UnitFactionGroup("npc")
+    return (faction == "Alliance" or faction == "Horde") and faction or "Neutral"
+end
+
 function T.EnterAuctionHouse()
     T.atAuction = true
+    if not job then T.SetHouse(houseFaction()) end
     -- Store only an interruption flag, never a partial auction list.
-    if not job and T.market.scanPending then
-        T.market.scanPending = nil
-        T.scanMessage = T.market.last and "Scan interrupted. Previous prices kept."
+    if not job and T.house.scanPending then
+        T.house.scanPending = nil
+        T.scanMessage = T.house.last and "Scan interrupted. Previous prices kept."
             or "Scan interrupted. No prices saved."
     end
-    T.UpdateStatus()
+    T.Refresh()
 end
 
 function T.LeaveAuctionHouse()
     if not T.atAuction then return end
     T.atAuction = false
     reset()
-    refreshScan()
+    T.SetHouse()
+    T.Refresh()
 end
 
 -- Names arrive independently of prices. A dropped cache response must not
@@ -57,7 +67,7 @@ function T.ItemLoaded(id, success)
     if not pending[id] then return end
     pending[id] = nil
     if not success then return end
-    T.Remember(id, C_Item.GetItemNameByID(id), C_Item.GetItemIconByID(id))
+    T.Describe(id, C_Item.GetItemNameByID(id), C_Item.GetItemIconByID(id))
     if not refreshQueued then
         refreshQueued = true
         C_Timer.After(0.5, function()
@@ -68,9 +78,14 @@ function T.ItemLoaded(id, success)
 end
 
 function T.ResolveNames()
-    local missing = {}
-    for id, item in pairs(T.market.items) do
-        if not item.name then missing[#missing + 1] = id end
+    local missing, listed = {}, {}
+    for _, market in pairs(T.db.markets) do
+        for id, item in pairs(market.items) do
+            if not item.name and not listed[id] then
+                listed[id] = true
+                missing[#missing + 1] = id
+            end
+        end
     end
     if #missing == 0 then return end
     local function loadBatch()
@@ -78,7 +93,7 @@ function T.ResolveNames()
             local id = table.remove(missing)
             local name = C_Item.GetItemNameByID(id)
             if name then
-                T.Remember(id, name, C_Item.GetItemIconByID(id))
+                T.Describe(id, name, C_Item.GetItemIconByID(id))
             elseif not pending[id] or GetTime() >= pending[id] then
                 pending[id] = GetTime() + TIMEOUT
                 if not pcall(C_Item.RequestLoadItemDataByID, id) then pending[id] = nil end
@@ -164,7 +179,7 @@ function T.RequestObserved()
     if not T.atAuction or job or T.Cooldown() > 0 then return end
     local now = GetTime()
     job = { started = now, deadline = now + TIMEOUT }
-    T.market.scanPending = true
+    T.house.scanPending = true
     T.scanMessage, T.scanCompletedAt = nil, nil
     watch(job)
     refreshScan()
@@ -180,6 +195,7 @@ function T.Scan()
         finish("Auction house busy. Try again shortly.")
         return
     end
+    T.market = T.house -- Show the prices that the scan is about to update.
     T.RequestObserved()
     if not pcall(AH.ReplicateItems) then finish("Scan unavailable. Try again later.") end
 end

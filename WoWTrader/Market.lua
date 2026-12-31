@@ -107,10 +107,13 @@ local function addScan(market, now, total)
     market.scans, market.index, market.known = scans, index, market.known + total.new
 end
 
--- Rebuild the totals of scans made before Trader recorded them. Older
--- points are no longer whole scans, so they are left out.
+-- Rebuild the totals of the last 30 days from the item histories. Older points
+-- are no longer whole scans, so older totals stay as they are.
 local function backfill(market, now)
-    market.scans, market.index, market.known = "", 100, 0
+    local scans = market.scans or ""
+    market.scans = scans:sub(1, seek(scans, now - 30 * DAY) - 1)
+    market.index = tonumber(market.scans:match("([%d.]+),%d+,%d+;$")) or 100
+    market.known = 0
     local totals, stamps = {}, {}
     for _, item in pairs(market.items) do
         local lastPrice
@@ -166,15 +169,137 @@ function T.Thin(market, now)
     batch()
 end
 
+-- T.house is the market that scans are saved to. T.market is the one on screen.
 function T.OpenMarket(db, key, now)
     db.markets = db.markets or {}
     local market = db.markets[key] or {
-        items = {}, favorites = {}, slots = {}, active = 1, days = 0,
+        items = {}, favorites = {}, slots = {}, active = 1, days = 0, separated = true,
     }
     db.markets[key] = market
     if not market.scans then backfill(market, now) end
-    T.db, T.market = db, market
+    T.db, T.house, T.market = db, market, market
     return market
+end
+
+-- Each realm has an Alliance, a Horde and a neutral auction house. The neutral one
+-- is the same market in every goblin town.
+local realm, home
+
+function T.FindMarket(faction)
+    return T.db.markets[realm .. ":" .. faction]
+end
+
+-- A new market starts with the watchlist and charts of the player's own faction.
+local function marketFor(faction)
+    local market = T.FindMarket(faction)
+    if market then return market end
+    local own = T.FindMarket(home)
+    market = {
+        items = {}, favorites = {}, slots = {}, active = own.active, days = own.days, grid = own.grid,
+        scans = "", index = 100, known = 0, separated = true,
+    }
+    local function copy(id)
+        market.items[id] = { name = own.items[id].name, icon = own.items[id].icon, history = "", count = 0 }
+    end
+    for id in pairs(own.favorites) do
+        market.favorites[id] = true
+        copy(id)
+    end
+    for slot, id in pairs(own.slots) do
+        market.slots[slot] = id
+        copy(id)
+    end
+    T.db.markets[realm .. ":" .. faction] = market
+    return market
+end
+
+-- Without a faction, this returns to the player's own.
+function T.SetHouse(faction)
+    T.house = marketFor(faction or home)
+    T.market = T.house
+end
+
+function T.ShowMarket(faction)
+    T.market = marketFor(faction)
+end
+
+-- Take the price, the one before it and the time from the end of the history.
+local function readLatest(item)
+    local seen, price = item.history:match("(%d+),(%d+),%d+;$")
+    local previous = item.history:match("(%d+),%d+;%d+,%d+,%d+;$")
+    item.seen, item.price, item.previous = tonumber(seen), tonumber(price), tonumber(previous)
+end
+
+-- Trader used to save scans of the neutral auction house with those of the player's
+-- faction. They stand out, because far fewer different items are for sale there. Move
+-- every scan with less than two thirds of the items of the scan before it, provided
+-- that a later scan is back to normal. A market that really shrinks stays whole.
+local function separate(market, now)
+    if market.separated then return end
+    market.separated = true
+    local sizes, stamps = {}, {}
+    for _, item in pairs(market.items) do
+        for stamp in item.history:gmatch("(%d+),%d+,%d+;") do
+            stamp = tonumber(stamp)
+            -- Older points are no longer whole scans.
+            if stamp >= now - 30 * DAY then
+                if not sizes[stamp] then stamps[#stamps + 1] = stamp end
+                sizes[stamp] = (sizes[stamp] or 0) + 1
+            end
+        end
+    end
+    table.sort(stamps)
+    local small, moved, normal = {}, {}, nil
+    for _, stamp in ipairs(stamps) do
+        if normal and sizes[stamp] < normal * 2 / 3 then
+            small[#small + 1] = stamp
+        else
+            for _, other in ipairs(small) do moved[#moved + 1] = other end
+            small, normal = {}, sizes[stamp]
+        end
+    end
+    if #moved == 0 then return end
+
+    local neutral = marketFor("Neutral")
+    local keep = {}
+    for id in pairs(market.favorites) do keep[id] = true end
+    for _, id in pairs(market.slots) do keep[id] = true end
+    for id, item in pairs(market.items) do
+        local points = {}
+        for _, stamp in ipairs(moved) do
+            local first = seek(item.history, stamp)
+            local point = item.history:match("^" .. stamp .. ",%d+,%d+;", first)
+            if point then
+                points[#points + 1] = point
+                item.history = item.history:sub(1, first - 1) .. item.history:sub(first + #point)
+            end
+        end
+        if #points > 0 then
+            local other = neutral.items[id] or { history = "", count = 0 }
+            neutral.items[id] = other
+            other.name, other.icon = other.name or item.name, other.icon or item.icon
+            for _, point in ipairs(points) do
+                local first = seek(other.history, tonumber(point:match("^%d+")))
+                other.history = other.history:sub(1, first - 1) .. point .. other.history:sub(first)
+            end
+            item.count, other.count = item.count - #points, other.count + #points
+            readLatest(item)
+            readLatest(other)
+            if item.count == 0 and not keep[id] then market.items[id] = nil end
+        end
+    end
+    local last = moved[#moved]
+    if not neutral.last or neutral.last < last then
+        neutral.last, neutral.unique, neutral.listings = last, sizes[last], nil
+    end
+    backfill(market, now)
+    backfill(neutral, now)
+end
+
+function T.Login(db, realmID, faction, now)
+    realm, home = realmID, faction
+    separate(T.OpenMarket(db, realm .. ":" .. home, now), now)
+    for _, market in pairs(db.markets) do T.Thin(market, now) end
 end
 
 local function setDetails(item, name, icon)
@@ -191,6 +316,13 @@ function T.Remember(id, name, icon)
     end
     setDetails(item, name, icon)
     return item
+end
+
+-- Item names and icons are the same in every market.
+function T.Describe(id, name, icon)
+    for _, market in pairs(T.db.markets) do
+        if market.items[id] then setDetails(market.items[id], name, icon) end
+    end
 end
 
 function T.Name(id)
@@ -225,7 +357,7 @@ end
 -- Prepare all prices, history strings and totals before touching saved data.
 -- A failure even on the last item must leave the previous scan intact.
 function T.Record(snapshot, now, listings)
-    local market = T.market
+    local market = T.house
     if not next(snapshot) or (market.last and market.last >= now) then return false end
 
     local items, first, most, unique, total = {}, nil, 0, 0, newTotal()

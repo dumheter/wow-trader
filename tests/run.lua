@@ -218,7 +218,7 @@ SlashCmdList.WOWTRADER()
 
 -- A first scan replaces the empty-state prompts, including when returning
 -- to the Trader tab during a wait. An unsuccessful scan restores them.
-local empty = T.OpenMarket({}, "Empty", mock.now)
+local empty = T.OpenMarket({}, "7:Alliance", mock.now)
 open()
 local footer = mock.find("FontString", "No scans yet")
 T.Scan()
@@ -418,3 +418,4 @@ print("PASS  retention, sparse listings, realm isolation, persistence")
 
 dofile("tests/scan.lua")
 dofile("tests/tooltip.lua")
+dofile("tests/houses.lua")

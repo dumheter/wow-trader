@@ -51,9 +51,15 @@ function widget:IsObjectType(kind) return self.kind == kind end
 function widget:SetShown(shown)
     assert(type(shown) == "boolean")
     if self.shown == shown then return end
+    -- As in the client, everything inside a frame appears and disappears with it.
+    local before = {}
+    for i, region in ipairs(mock.regions) do before[i] = region:IsVisible() end
     self.shown = shown
-    local fn = self.scripts[shown and "OnShow" or "OnHide"]
-    if fn then fn(self) end
+    for i, was in ipairs(before) do
+        local region = mock.regions[i]
+        local fn = region.scripts[shown and "OnShow" or "OnHide"]
+        if fn and was ~= region:IsVisible() then fn(region) end
+    end
 end
 function widget:Show() self:SetShown(true) end
 function widget:Hide() self:SetShown(false) end
@@ -163,7 +169,13 @@ SlashCmdList, UISpecialFrames = {}, {}
 strmatch, date = string.match, os.date
 GetRealmID = function() return 7 end
 GetRealmName = function() return "Stonewatch" end
-UnitFactionGroup = function() return "Alliance" end
+-- The auctioneer's faction. Goblins have none.
+mock.auctioneer = "Alliance"
+UnitExists = function(unit) return unit == "npc" and mock.auctioneer ~= nil end
+UnitFactionGroup = function(unit)
+    if unit == "player" then return mock.player or "Alliance" end
+    if mock.auctioneer ~= "Goblin" then return mock.auctioneer end
+end
 GetServerTime = function() return mock.now end
 GetTime = function() return mock.now end
 -- Every reading uses up a frame budget, so background work takes a step per tick.

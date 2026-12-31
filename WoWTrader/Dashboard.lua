@@ -252,7 +252,7 @@ local function makeProgress(frame)
         end
         fill:SetPoint("TOPLEFT", track, "TOPLEFT", 0, 0)
         if complete then
-            local count = T.market.unique
+            local count = T.house.unique
             label:SetText("Scan complete   •   " .. W.Number(count) .. (count == 1 and " item" or " items"))
             detail:SetText("100%")
             fill:SetSize(width, 5)
@@ -287,6 +287,25 @@ function T.UpdateStatus()
     ui.scan:SetText(button)
 end
 
+-- The player's own auction house, the neutral one, and the other faction's if an
+-- alt has scanned it.
+local function makeHouses(frame)
+    local own = UnitFactionGroup("player") or "Neutral"
+    local factions = { own }
+    for _, faction in ipairs({ "Alliance", "Horde", "Neutral" }) do
+        if faction ~= own and (faction == "Neutral" or T.FindMarket(faction)) then
+            factions[#factions + 1] = faction
+        end
+    end
+    for i, faction in ipairs(factions) do
+        local label = faction == "Neutral" and "Shared" or faction
+        ui.houses[faction] = W.Tab(frame, (i - 1) * 76, 454, 74, 22, label, function()
+            T.ShowMarket(faction)
+            T.Refresh()
+        end)
+    end
+end
+
 -- Give the two changes their own space. A long date or auction count must
 -- never push the market cap percentage off the end of the line.
 local function drawFooter()
@@ -298,7 +317,9 @@ local function drawFooter()
         ui.last:SetText("No scans yet")
         return
     end
-    local summary = date("%d %b, %H:%M", m.last) .. "  •  " .. W.Number(m.listings) .. " auctions"
+    local summary = date("%d %b, %H:%M", m.last)
+    -- Unknown for a scan that was moved here from another market.
+    if m.listings then summary = summary .. "  •  " .. W.Number(m.listings) .. " auctions" end
     ui.last:SetText("Last scan  " .. summary)
     if ui.last:IsTruncated() then ui.last:SetText(summary) end
     local _, scan = T.Scans(0, m.last)
@@ -315,6 +336,7 @@ end
 
 function T.Refresh()
     if not ui or not ui.frame:IsVisible() then return end
+    for faction, tab in pairs(ui.houses) do tab:Select(T.FindMarket(faction) == T.market) end
     drawFooter()
     T.UpdateStatus()
     filter()
@@ -327,7 +349,7 @@ function T.Mount(host)
         local frame = W.Frame(host, 6, 29, 788, 480)
         ui = {
             frame = frame, page = 1, onlyFavorites = next(T.market.favorites) ~= nil,
-            rows = {}, slots = {}, charts = {}, ranges = {},
+            rows = {}, slots = {}, charts = {}, ranges = {}, houses = {},
         }
         makeSearch(frame)
         makeList(frame)
@@ -336,11 +358,15 @@ function T.Mount(host)
         ui.status = W.Label(frame, 322, 1, 334, 29, 12, W.dim, "RIGHT")
         ui.scan = W.Frame(frame, 666, 1, 122, 29, "Button", "UIPanelButtonTemplate")
         ui.scan:SetScript("OnClick", T.Scan)
-        W.Label(frame, 5, 453, 225, 25, 12, W.gold, "LEFT", GetRealmName() .. "   •   " .. (UnitFactionGroup("player") or "Neutral"))
+        makeHouses(frame)
         ui.last = W.Label(frame, 234, 453, 278, 25, 12, W.dim)
         ui.prices = W.Label(frame, 520, 453, 108, 25, 12, W.dim, "RIGHT")
         ui.cap = W.Label(frame, 638, 453, 145, 25, 12, W.dim, "RIGHT")
-        frame:SetScript("OnHide", function() ui.search:ClearFocus() end)
+        frame:SetScript("OnHide", function()
+            ui.search:ClearFocus()
+            -- Item tooltips follow T.market. Go back to the prices that apply here.
+            T.market = T.house
+        end)
         local elapsed = 0
         frame:SetScript("OnUpdate", function(_, dt)
             elapsed = elapsed + dt
