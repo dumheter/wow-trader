@@ -1,5 +1,5 @@
 -- Narrow test double for the client surfaces the dashboard and LibAHTab use.
-local mock = { regions = {}, now = 1798450000, auctions = {}, items = {}, tooltips = {}, requests = 0, ready = true }
+local mock = { regions = {}, now = 1798450000, auctions = {}, items = {}, tooltips = {}, bags = {}, requests = 0, ready = true }
 local timers, events = {}, {}
 local widget = {}
 local function create(kind, name, parent, template, layer, level)
@@ -88,6 +88,12 @@ function widget:SetText(text, typed)
     if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, typed) end
 end
 function widget:GetText() return self.text end
+-- Approximate glyph widths for layout tests, ignoring in-game color codes.
+function widget:IsTruncated()
+    local plain = self.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local _, glyphs = plain:gsub("[^\128-\191]", "")
+    return glyphs * self.size * .5 > self.w
+end
 function widget:HasFocus() return mock.focus == self end
 function widget:ClearFocus() if self:HasFocus() then mock.focus = nil end end
 function widget:IsMouseOver() return false end
@@ -105,9 +111,20 @@ for method in ([[
 CreateFrame = create
 UIParent = create("Frame")
 GameTooltip = create("Frame")
+ItemRefTooltip = setmetatable(create("Frame"), { __index = GameTooltip })
+-- Item tooltips run the registered post calls, as the client's tooltip pipeline does.
+local postCalls = {}
+TooltipDataProcessor = { AddTooltipPostCall = function(_, fn) postCalls[#postCalls + 1] = fn end }
 function GameTooltip:SetOwner(owner)
     self:Hide()
-    self.owner, self.lines = owner, {}
+    self.owner, self.lines, self.processingInfo = owner, {}, nil
+end
+local function display(self, getterName, id, ...)
+    self.processingInfo, self.lines = { getterName = getterName, getterArgs = { ... } }, {}
+    self:SetText(mock.tooltips[id])
+    self:Show()
+    for _, call in ipairs(postCalls) do call(self, { id = id }) end
+    return true
 end
 function GameTooltip:SetItemByID(id)
     if not mock.tooltips[id] then
@@ -115,9 +132,15 @@ function GameTooltip:SetItemByID(id)
         self.owner = nil
         return false
     end
-    self:SetText(mock.tooltips[id])
-    self:Show()
-    return true
+    return display(self, "GetItemByID", id, id)
+end
+function GameTooltip:SetBagItem(bag, slot)
+    local item = mock.bags[bag] and mock.bags[bag][slot]
+    if not item then
+        self:Hide()
+        return false
+    end
+    return display(self, "GetBagItem", item.itemID, bag, slot)
 end
 function GameTooltip:AddLine(text) table.insert(self.lines, text) end
 function GameTooltip:AddDoubleLine(left, right) table.insert(self.lines, left .. "=" .. right) end
@@ -131,7 +154,7 @@ AuctionHouseFrame = create("Frame", nil, UIParent)
 AuctionHouseFrame.Tabs = { create("Button", nil, AuctionHouseFrame) }
 AuctionHouseFrame:Hide()
 PanelTemplates_SelectTab, PanelTemplates_DeselectTab, PanelTemplates_TabResize = noop, noop, noop
-Enum = { PlayerInteractionType = { Auctioneer = 1 } }
+Enum = { PlayerInteractionType = { Auctioneer = 1 }, TooltipDataType = { Item = 0 } }
 SlashCmdList, UISpecialFrames = {}, {}
 strmatch, date = string.match, os.date
 GetRealmID = function() return 7 end
@@ -143,7 +166,7 @@ GetTime = function() return mock.now end
 local clock = 0
 debugprofilestop = function() clock = clock + 100 return clock end
 GetCurrentKeyBoardFocus = function() return mock.focus end
-IsShiftKeyDown = function() return true end
+IsShiftKeyDown = function() return mock.shift ~= false end
 InCombatLockdown = function() return false end
 issecretvalue = function() return false end
 HandleModifiedItemClick = noop
@@ -153,6 +176,9 @@ function hooksecurefunc(object, name, hook)
     object[name] = function(...) old(...) hook(...) end
 end
 C_Timer = { After = function(delay, fn) table.insert(timers, { at = mock.now + delay, run = fn }) end }
+C_Container = {
+    GetContainerItemInfo = function(bag, slot) return mock.bags[bag] and mock.bags[bag][slot] end,
+}
 C_Item = {
     GetItemNameByID = function(id) return mock.items[id] end,
     GetItemIconByID = function(id) return id end,

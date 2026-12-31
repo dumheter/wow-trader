@@ -10,8 +10,9 @@ local SEARCH_LOWER = strlower or string.lower
 -- A single string keeps large SavedVariables files from growing three table
 -- entries (plus keys and comments) per item per scan.
 
--- Position of the first point at or after a time. A binary search, because reading
--- every point of every item would take longer as the history grows.
+-- Position of the first point at or after a time, and of the point before it.
+-- A binary search, because reading every point of every item would take longer
+-- as the history grows.
 local function seek(history, time)
     local low, high = 1, #history + 1
     while low < high do
@@ -19,10 +20,11 @@ local function seek(history, time)
         if after >= high then break end
         if tonumber(history:match("^%d+", after)) < time then low = after else high = after end
     end
+    local before
     while low < high and tonumber(history:match("^%d+", low)) < time do
-        low = history:find(";", low, true) + 1
+        before, low = low, history:find(";", low, true) + 1
     end
-    return low
+    return low, before
 end
 
 local function median(values)
@@ -96,12 +98,13 @@ end
 -- Scans are one string of "timestamp,market cap,units,price index,up,down;".
 -- They are small enough to keep forever.
 local function addScan(market, now, total)
+    local index = market.index
     if market.known > 0 then
-        market.index = market.index * math.exp(total.change / market.known)
+        index = index * math.exp(total.change / market.known)
     end
-    market.known = market.known + total.new
-    market.scans = market.scans .. string.format("%d,%.0f,%.0f,%.6f,%d,%d;",
-        now, total.cap, total.units, market.index, total.up, total.down)
+    local scans = market.scans .. string.format("%d,%.0f,%.0f,%.6f,%d,%d;",
+        now, total.cap, total.units, index, total.up, total.down)
+    market.scans, market.index, market.known = scans, index, market.known + total.new
 end
 
 -- Rebuild the totals of scans made before Trader recorded them. Older
@@ -141,14 +144,14 @@ function T.Thin(market, now)
     local oldDaily, oldWeekly = 0, 0
     if market.thinned then oldDaily, oldWeekly = cutoffs(market.thinned) end
     if daily <= oldDaily then return end
-    -- A scan may add items between frames, which would break a running pairs loop.
-    local items, index = {}, 0
-    for _, item in pairs(market.items) do items[#items + 1] = item end
+    -- A scan may add or replace items between frames. Keep only the IDs.
+    local ids, index = {}, 0
+    for id in pairs(market.items) do ids[#ids + 1] = id end
     local function batch()
         local stop = debugprofilestop() + FRAME_BUDGET
-        while index < #items do
+        while index < #ids do
             index = index + 1
-            local item = items[index]
+            local item = market.items[ids[index]]
             -- Days first, so that a week always weighs its days equally.
             merge(item, oldDaily, daily, DAY)
             if weekly > oldWeekly then merge(item, oldWeekly, weekly, WEEK) end
@@ -174,6 +177,11 @@ function T.OpenMarket(db, key, now)
     return market
 end
 
+local function setDetails(item, name, icon)
+    if name and name ~= "" then item.name = name end
+    if icon and icon > 0 then item.icon = icon end
+end
+
 function T.Remember(id, name, icon)
     local items = T.market.items
     local item = items[id]
@@ -181,8 +189,7 @@ function T.Remember(id, name, icon)
         item = { history = "", count = 0 }
         items[id] = item
     end
-    if name and name ~= "" then item.name = name end
-    if icon and icon > 0 then item.icon = icon end
+    setDetails(item, name, icon)
     return item
 end
 
@@ -215,25 +222,35 @@ local function marketPrice(quote)
     end
 end
 
--- Publish a finished snapshot in one pass so a cancelled scan has no effect.
+-- Prepare all prices, history strings and totals before touching saved data.
+-- A failure even on the last item must leave the previous scan intact.
 function T.Record(snapshot, now, listings)
     local market = T.market
     if not next(snapshot) or (market.last and market.last >= now) then return false end
 
-    local first, most, unique, total = nil, 0, 0, newTotal()
+    local items, first, most, unique, total = {}, nil, 0, 0, newTotal()
     for id, quote in pairs(snapshot) do
-        local item = T.Remember(id, quote.name, quote.icon)
+        local old = market.items[id] or { history = "", count = 0 }
         local price = marketPrice(quote)
-        tally(total, price, quote.units, item.price)
-        item.history = item.history .. string.format("%d,%.0f,%d;", now, price, quote.units)
-        item.count = item.count + 1
-        item.previous, item.price, item.seen = item.price, price, now
+        tally(total, price, quote.units, old.price)
+        local item = {
+            name = old.name, icon = old.icon, previous = old.price, price = price, seen = now,
+            history = old.history .. string.format("%d,%.0f,%d;", now, price, quote.units),
+            count = old.count + 1,
+        }
+        setDetails(item, quote.name, quote.icon)
+        items[id] = item
         unique = unique + 1
         if quote.units > most then first, most = id, quote.units end
     end
+    -- Reuse unlisted items and swap the complete table in one step.
+    for id, item in pairs(market.items) do
+        if not items[id] then items[id] = item end
+    end
+    local assignFirst = not next(market.slots)
     addScan(market, now, total)
-    market.last, market.listings, market.unique = now, listings, unique
-    if not next(market.slots) then market.slots[1] = first end
+    market.items, market.last, market.listings, market.unique = items, now, listings, unique
+    if assignFirst then market.slots[1] = first end
     return true
 end
 
@@ -268,6 +285,28 @@ function T.Series(id, days, now)
         end
     end
     return result
+end
+
+-- The mean price over the last days, with each price counting for the time until
+-- the next scan. A day with many scans then weighs no more than a day with one,
+-- and a patch is left behind within days. The scan before the window sets the
+-- price until the first one in it. Needs a scan inside the window.
+function T.Average(id, days, now)
+    local history = T.market.items[id].history
+    local cutoff = now - days * DAY
+    local first, before = seek(history, cutoff)
+    if first > #history then return nil end
+    local sum, span, time, price = 0, 0
+    for stamp, copper in history:sub(before or first):gmatch("(%d+),(%d+),%d+;") do
+        stamp, copper = tonumber(stamp), tonumber(copper)
+        if time then
+            sum, span = sum + price * (stamp - time), span + stamp - time
+        end
+        time, price = math.max(stamp, cutoff), copper
+    end
+    sum, span = sum + price * (now - time), span + now - time
+    -- A scan made right now is the whole window.
+    return span > 0 and math.floor(sum / span + .5) or price
 end
 
 function T.ToggleFavorite(id)

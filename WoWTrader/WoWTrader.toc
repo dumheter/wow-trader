@@ -13,4 +13,5 @@ Scan.lua
 Widgets.lua
 Chart.lua
 Dashboard.lua
+Tooltip.lua
 Main.lua

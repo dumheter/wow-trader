@@ -122,20 +122,16 @@ local function makeSearch(frame)
     box:SetScript("OnEscapePressed", function() setSearch("", false) end)
 end
 
+-- The game's own item tooltip, with Trader's price lines added by the tooltip hook.
 local function showItem(row)
     local id = row.itemID
-    local item = T.market.items[id]
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     GameTooltip:SetItemByID(id)
     if not GameTooltip:IsShown() then
         -- The client hides the tooltip when it has no data for an item.
         GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
         GameTooltip:SetText(T.Name(id))
-    end
-    if item.seen then
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddDoubleLine("Market price / unit", W.Money(item.price), 1, .81, .39, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Last seen", date("%d %b %Y, %H:%M", item.seen), 1, .81, .39, 1, 1, 1)
+        T.AddPrices(GameTooltip, id, 1)
     end
     GameTooltip:Show()
 end
@@ -291,23 +287,35 @@ function T.UpdateStatus()
     ui.scan:SetText(button)
 end
 
-local function lastScanText()
+-- Give the two changes their own space. A long date or auction count must
+-- never push the market cap percentage off the end of the line.
+local function drawFooter()
     local m = T.market
-    if not m.last then return "No scans yet" end
-    local gap = "    •    "
-    local text = "Last scan   " .. date("%d %b, %H:%M", m.last) .. gap .. W.Number(m.listings) .. " auctions"
+    ui.last:SetShown(m.last ~= nil or not T.ScanProgress())
+    ui.prices:SetText("")
+    ui.cap:SetText("")
+    if not m.last then
+        ui.last:SetText("No scans yet")
+        return
+    end
+    local summary = date("%d %b, %H:%M", m.last) .. "  •  " .. W.Number(m.listings) .. " auctions"
+    ui.last:SetText("Last scan  " .. summary)
+    if ui.last:IsTruncated() then ui.last:SetText(summary) end
     local _, scan = T.Scans(0, m.last)
     local previous = scan and scan.previous
-    if not previous then return text .. gap .. W.Number(m.unique) .. " items" end
-    return text .. gap .. "Prices " .. W.Colored(W.Change(scan.index, previous.index))
-        .. gap .. "Market cap " .. W.Colored(W.Change(scan.cap, previous.cap))
+    if previous then
+        ui.prices:SetText("Prices " .. W.Colored(W.Change(scan.index, previous.index)))
+        local change = W.Colored(W.Change(scan.cap, previous.cap))
+        ui.cap:SetText("Market cap " .. change)
+        if ui.cap:IsTruncated() then ui.cap:SetText("Cap " .. change) end
+    else
+        ui.cap:SetText(W.Number(m.unique) .. (m.unique == 1 and " item" or " items"))
+    end
 end
 
 function T.Refresh()
     if not ui or not ui.frame:IsVisible() then return end
-    local m = T.market
-    ui.last:SetShown(m.last ~= nil or not T.ScanProgress())
-    ui.last:SetText(lastScanText())
+    drawFooter()
     T.UpdateStatus()
     filter()
     drawCharts()
@@ -329,7 +337,9 @@ function T.Mount(host)
         ui.scan = W.Frame(frame, 666, 1, 122, 29, "Button", "UIPanelButtonTemplate")
         ui.scan:SetScript("OnClick", T.Scan)
         W.Label(frame, 5, 453, 225, 25, 12, W.gold, "LEFT", GetRealmName() .. "   •   " .. (UnitFactionGroup("player") or "Neutral"))
-        ui.last = W.Label(frame, 234, 453, 549, 25, 12, W.dim, "RIGHT")
+        ui.last = W.Label(frame, 234, 453, 278, 25, 12, W.dim)
+        ui.prices = W.Label(frame, 520, 453, 108, 25, 12, W.dim, "RIGHT")
+        ui.cap = W.Label(frame, 638, 453, 145, 25, 12, W.dim, "RIGHT")
         frame:SetScript("OnHide", function() ui.search:ClearFocus() end)
         local elapsed = 0
         frame:SetScript("OnUpdate", function(_, dt)

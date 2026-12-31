@@ -10,11 +10,15 @@ An auction house price tracker for World of Warcraft Forever 1.60.1 (interface 1
 4. Click **Overview** to see the whole market. **Average prices** shows how much prices have moved since the start of the selected range. **Market cap** shows the value of everything listed. Hover a scan to compare it with the scan before it and with the latest one. The bottom line of the window sums up the latest scan on every page. Choose an item, a chart number or **Grid** to return to the item charts.
 5. Click the **coin button** on the lower-right rim of the minimap, or type `/trader` or `/wowtrader`. With the auction house open, this selects the Trader tab. Elsewhere it toggles a movable window with saved prices. Drag the coin around the rim to reposition it. Trader remembers its position across characters and reloads.
 
+Hover over any item, in your bags or anywhere else, to add two lines to its tooltip. **Trader** shows the latest market price per unit, and **Unlisted** when the item was missing from the last scan. **7-day avg** shows the mean price of the last seven days, followed by how far the current price is above or below it. Hold Shift over a stack in your bags to show both for the whole stack. An item without a scan in the last seven days shows only the market price.
+
 The line shows the market price per unit in each scan. This is the first price, counting up from the cheapest, where at least 10% of all listed units are on offer at or below it. A few units dumped far below everyone else don't move it. With ten or fewer units listed, it is simply the cheapest buyout.
 
 The price axis starts at zero, so the height of a move matches its share of the price. Bars count listed units with a buyout. Green and red bars indicate the direction of the price change. Hover for the exact price, quantity and time. The header compares the latest two observations. **Unlisted** means the latest scan has no buyout for that item. Its previous price stays visible.
 
 Average prices is the average percentage change across all items Trader knows, with each item counting the same. An item missing from a scan counts as unchanged until it returns. Market cap is each item's market price times its listed units, added up. It follows how much people have listed, which varies with the time of day, so it can rise while prices fall. Compare scans from the same time of day to see a trend.
+
+The 7-day average covers the last seven days only, so a patch that reprices an item is behind it within a week. Each scan's price counts for the time until the next scan, so a day with many scans weighs no more than a day with one.
 
 Use **1D**, **7D**, **30D**, **90D** or **1Y** to filter by time. **All** includes every retained point.
 
@@ -23,6 +27,8 @@ Trader keeps every scan for 30 days, then one point per day up to 90 days, then 
 ## Data and limits
 
 - Trader uses [Blizzard's full auction snapshot](https://warcraft.wiki.gg/wiki/API%3AC_AuctionHouse.ReplicateItems). Full scans share a 15-minute account cooldown. Trader can use a scan requested by another add-on during the same auction house visit. A scan already on cooldown before login may time out. Try again later.
+- If you disconnect or close the auction house mid-scan, Trader discards the unfinished scan and keeps the last complete prices and market totals. Check the Trader tab on your next visit. If the auction list had already arrived, the button shows the remaining cooldown. Click **Scan market** when it becomes available to start a fresh scan.
+- Trader stops a scan if the auction list changes size, a listing cannot be read, or 60 seconds pass without progress. A large scan can take longer than a minute as long as it keeps reading auctions.
 - Asking prices can differ from completed sale prices. Trader ignores bid-only listings and groups variants by base item ID. The local search covers items seen in scans or added by item link.
 - The account-wide `WoWTraderDB` SavedVariable keeps each realm and faction separate. History, favorites, chart assignments and the selected time range persist through logout or `/reload`. Trader does not post, buy or cancel auctions.
 
@@ -44,7 +50,7 @@ This copies the contents of `WoWTrader/` to `AddOns\WoWTrader`. It leaves other 
 
 ## Verify
 
-Run `lua tests/run.lua` from the project root using Lua 5.1. The tests load the TOC in order against a mock client and cover the minimap button, UI navigation, item links, scanning, cache updates, interruption, cooldowns, the market overview and retention. For an in-game check, scan twice at least 15 minutes apart and compare a listed commodity against Blizzard's Buy tab. Close the auction house, drag the coin to a new position, then `/reload` and click it to check the saved graph.
+Run `lua tests/run.lua` from the project root using Lua 5.1. The tests load the TOC in order against a mock client and cover the minimap button, UI navigation, item links, item tooltips, scanning, cache updates, interruption, cooldowns, the market overview and retention. For an in-game check, scan twice at least 15 minutes apart and compare a listed commodity against Blizzard's Buy tab. Close the auction house, drag the coin to a new position, then `/reload` and click it to check the saved graph.
 
 ## Libraries
 

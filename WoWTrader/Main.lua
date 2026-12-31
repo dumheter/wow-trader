@@ -16,10 +16,9 @@ local function attachTab()
 end
 
 local function openAuctionHouse()
-    T.atAuction = true
+    T.EnterAuctionHouse()
     -- The auction UI is load-on-demand and can initialize later in this event.
     C_Timer.After(0, attachTab)
-    T.UpdateStatus()
 end
 
 local function toggle()
@@ -141,9 +140,11 @@ events:SetScript("OnEvent", function(self, event, ...)
         SlashCmdList.WOWTRADER = toggle
         createMinimapButton()
         hooksecurefunc("HandleModifiedItemClick", shiftClick)
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, T.PriceTooltip)
         hooksecurefunc(C_AuctionHouse, "ReplicateItems", T.RequestObserved)
         for _, name in ipairs({
-            "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE",
+            "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_DISABLED",
+            "PLAYER_LEAVING_WORLD", "PLAYER_LOGOUT", "REPLICATE_ITEM_LIST_UPDATE",
             "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
             "ITEM_DATA_LOAD_RESULT",
         }) do
@@ -152,7 +153,8 @@ events:SetScript("OnEvent", function(self, event, ...)
         T.ResolveNames()
     elseif event == "AUCTION_HOUSE_SHOW" then
         openAuctionHouse()
-    elseif event == "AUCTION_HOUSE_CLOSED" then
+    elseif event == "AUCTION_HOUSE_CLOSED" or event == "AUCTION_HOUSE_DISABLED"
+        or event == "PLAYER_LEAVING_WORLD" or event == "PLAYER_LOGOUT" then
         T.LeaveAuctionHouse()
     elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then
         if (...) == Enum.PlayerInteractionType.Auctioneer then openAuctionHouse() end

@@ -173,10 +173,15 @@ equal(T.Search("6")[1], 6)
 equal(#T.Search("["), 0)
 equal(#T.Search("", true), 1)
 
--- Rows show the game's own item tooltip, with the recorded price below it.
+-- Rows show the game's own item tooltip with Trader's lines below it. Copper
+-- Bar has cost the same in both scans, so it sits at its 7-day average.
 local row
 for _, region in ipairs(mock.regions) do
     if region:IsVisible() and region.itemID == 7 and region.UpdateTooltip then row = region end
+end
+local W = T.Widgets
+local function traderLines(price)
+    return "Trader=" .. W.Money(price), "7-day avg=" .. W.Money(price) .. "   •   " .. W.Colored("0.0%", W.dim)
 end
 mock.tooltips[7] = "Retrieving item information"
 row.scripts.OnEnter(row)
@@ -185,12 +190,14 @@ mock.tooltips[7] = "Copper Bar, native tooltip"
 row:UpdateTooltip()
 assert(GameTooltip:IsShown() and GameTooltip.owner == row)
 equal(GameTooltip:GetText(), "Copper Bar, native tooltip")
-equal(#GameTooltip.lines, 3)
-equal(GameTooltip.lines[2], "Market price / unit=" .. T.Widgets.Money(m.items[7].price))
+equal(#GameTooltip.lines, 2)
+equal(GameTooltip.lines[1], (traderLines(m.items[7].price)))
+equal(GameTooltip.lines[2], select(2, traderLines(m.items[7].price)))
 mock.tooltips[7] = nil -- The client knows nothing about the item.
 row:UpdateTooltip()
 assert(GameTooltip:IsShown() and GameTooltip.owner == row)
 equal(GameTooltip:GetText(), "Copper Bar")
+equal(GameTooltip.lines[2], select(2, traderLines(m.items[7].price)))
 row.scripts.OnLeave(row)
 assert(not GameTooltip:IsShown())
 mock.click("Grid")
@@ -408,3 +415,6 @@ assert(not next(T.OpenMarket(db, "B", now).items))
 market = login(db, start + 1000 * DAY)
 assert(market.favorites[2] and market.slots[3] == 2)
 print("PASS  retention, sparse listings, realm isolation, persistence")
+
+dofile("tests/scan.lua")
+dofile("tests/tooltip.lua")
