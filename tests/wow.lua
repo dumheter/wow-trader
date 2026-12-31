@@ -142,6 +142,10 @@ function GameTooltip:SetBagItem(bag, slot)
     end
     return display(self, "GetBagItem", item.itemID, bag, slot)
 end
+-- Fill a tooltip from any other getter, with the arguments the client passes it.
+function mock.showItem(tooltip, getterName, id, ...)
+    return display(tooltip, getterName, id, ...)
+end
 function GameTooltip:AddLine(text) table.insert(self.lines, text) end
 function GameTooltip:AddDoubleLine(left, right) table.insert(self.lines, left .. "=" .. right) end
 Minimap = create("Minimap", nil, UIParent)

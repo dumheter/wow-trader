@@ -76,6 +76,52 @@ equal(#ItemRefTooltip.lines, 2)
 equal(ItemRefTooltip.lines[1], (lines("", 1)))
 equal(ItemRefTooltip.lines[2], (select(2, lines("", 1))))
 
+-- Stacks outside the bags. Each function returns its count where the client does.
+local function at(position, ...)
+    local expected = { ... }
+    return function(...)
+        for i = 1, #expected do equal((select(i, ...)), expected[i]) end
+        local values = {}
+        for i = 1, position - 1 do values[i] = "not the count" end
+        values[position] = 6
+        return unpack(values)
+    end
+end
+GetInventoryItemCount = at(1, "player", 18)
+GetGuildBankItemInfo = at(2, 1, 2)
+GetLootSlotInfo, GetLootRollItemInfo = at(3, 4), at(3, 5)
+GetInboxItem, GetSendMailItem = at(4, 3, 1), at(4, 2)
+GetTradePlayerItemInfo, GetTradeTargetItemInfo = at(3, 1), at(3, 2)
+GetBuybackItemInfo, GetQuestItemInfo = at(4, 7), at(3, "reward", 1)
+GetQuestLogChoiceInfo, GetQuestLogRewardInfo = at(3, 1, 55), at(3, 2, 55)
+C_MerchantFrame = { GetItemInfo = function(slot) equal(slot, 9) return { stackCount = 6 } end }
+local places = {
+    { "GetInventoryItem", "player", 18 }, { "GetGuildBankItem", 1, 2 }, { "GetLootItem", 4 },
+    { "GetLootRollItem", 5 }, { "GetInboxItem", 3 }, { "GetInboxItem", 3, 1 }, { "GetSendMailItem", 2 },
+    { "GetTradePlayerItem", 1 }, { "GetTradeTargetItem", 2 }, { "GetMerchantItem", 9 }, { "GetBuybackItem", 7 },
+    { "GetQuestItem", "reward", 1 }, { "GetQuestLogItem", "choice", 1, 55 }, { "GetQuestLogItem", "reward", 2, 55 },
+}
+for _, place in ipairs(places) do
+    for _, shift in ipairs({ true, false }) do
+        mock.shift = shift
+        mock.showItem(GameTooltip, place[1], 1, unpack(place, 2))
+        local price, mean = lines(shift and " x6" or "", shift and 6 or 1)
+        equal(GameTooltip.lines[1], price)
+        equal(GameTooltip.lines[2], mean)
+    end
+end
+mock.shift = true
+GetInventoryItemCount = function() return 0 end -- Worn gear has no stack.
+mock.showItem(GameTooltip, "GetInventoryItem", 1, "player", 1)
+equal(GameTooltip.lines[1], (lines("", 1)))
+C_MerchantFrame.GetItemInfo = function() end -- The slot was emptied.
+mock.showItem(GameTooltip, "GetMerchantItem", 1, 9)
+equal(GameTooltip.lines[1], (lines("", 1)))
+issecretvalue = function(value) return value == 1 end
+mock.showItem(GameTooltip, "GetMerchantItem", 1, 9)
+equal(#GameTooltip.lines, 0)
+issecretvalue = function() return false end
+
 -- Comparison and other add-ons' tooltips are left alone.
 local other = setmetatable(CreateFrame("Frame"), { __index = GameTooltip })
 other:SetOwner(button)

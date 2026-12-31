@@ -21,17 +21,45 @@ function T.AddPrices(tooltip, id, count)
         unpack(W.dim), 1, 1, 1)
 end
 
--- The client calls this for every tooltip that shows an item, several times a
--- second while it is shown and again whenever a modifier key changes. Holding
--- Shift over a stack in the bags then shows both prices for the whole stack.
+-- Stack size behind a tooltip, by the client getter that filled it. The getter's
+-- own arguments are passed on. Anything else, such as a chat link, is one item.
+local stacks = {
+    -- Bags, bank and warband bank.
+    GetBagItem = function(bag, slot)
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        return info and info.stackCount
+    end,
+    GetInventoryItem = function(unit, slot) return GetInventoryItemCount(unit, slot) end,
+    GetGuildBankItem = function(tab, slot) return (select(2, GetGuildBankItemInfo(tab, slot))) end,
+    GetLootItem = function(slot) return (select(3, GetLootSlotInfo(slot))) end,
+    GetLootRollItem = function(roll) return (select(3, GetLootRollItemInfo(roll))) end,
+    GetInboxItem = function(mail, slot) return (select(4, GetInboxItem(mail, slot or 1))) end,
+    GetSendMailItem = function(slot) return (select(4, GetSendMailItem(slot))) end,
+    GetTradePlayerItem = function(slot) return (select(3, GetTradePlayerItemInfo(slot))) end,
+    GetTradeTargetItem = function(slot) return (select(3, GetTradeTargetItemInfo(slot))) end,
+    GetMerchantItem = function(slot)
+        local info = C_MerchantFrame.GetItemInfo(slot)
+        return info and info.stackCount
+    end,
+    GetBuybackItem = function(slot) return (select(4, GetBuybackItemInfo(slot))) end,
+    GetQuestItem = function(kind, index) return (select(3, GetQuestItemInfo(kind, index))) end,
+    GetQuestLogItem = function(kind, index, quest)
+        local read = kind == "choice" and GetQuestLogChoiceInfo or GetQuestLogRewardInfo
+        return (select(3, read(index, quest)))
+    end,
+}
+
+-- The client calls this each time it fills an item tooltip. Bags refill theirs
+-- several times a second, so the lines follow Shift while the mouse stays put.
 function T.PriceTooltip(tooltip, data)
     if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
-    local count = 1
+    -- The client can hide values from add-ons in combat. They cannot be looked up.
+    if issecretvalue(data.id) then return end
+    local count
     if IsShiftKeyDown() then
         local info = tooltip.processingInfo
-        if info and info.getterName == "GetBagItem" then
-            count = C_Container.GetContainerItemInfo(info.getterArgs[1], info.getterArgs[2]).stackCount
-        end
+        local stack = info and stacks[info.getterName]
+        count = stack and stack(unpack(info.getterArgs))
     end
-    T.AddPrices(tooltip, data.id, count)
+    T.AddPrices(tooltip, data.id, math.max(count or 1, 1))
 end
